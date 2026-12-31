@@ -26,7 +26,7 @@ internal sealed class TrayApp : ApplicationContext
 
     public TrayApp(bool startHidden)
     {
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("Luma/0.1.0");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd($"Luma/{typeof(TrayApp).Assembly.GetName().Version!.ToString(3)}");
         feed = new(http);
         menu.Items.Add("Open Luma");
         using var icons = typeof(TrayApp).Assembly.GetManifestResourceStream("Luma.luma.ico")!;
