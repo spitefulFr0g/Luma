@@ -1,0 +1,286 @@
+namespace luma
+
+const TILE_W: f32 = 57.0
+const TILE_H: f32 = 51.0
+const CLEAR: ui.Mods = ui.Mods {}
+
+fn white(a: f32) -> ui.Color { ui.Color.srgb(255, 255, 255, a) }
+fn night(a: f32) -> ui.Color { ui.Color.srgb(15, 23, 36, a) }
+
+fn fixed(w: f32, h: f32) -> ui.Box { ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: h } } }
+
+// Place a w by h area at x, y inside the surrounding stack.
+fn at(mut v: ui.View<Act>, key: str, x: f32, y: f32, w: f32, h: f32, body: |mut ui.View<Act>| -> ()) {
+    v.col(key, ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y } }) { mut v => v.stack("at", fixed(w, h), body) }
+}
+
+fn font(size: f32, face: u8, spacing: f32 = 0.0) -> ui.Font {
+    ui.Font { size_pt: size, face, explicit_face: true, letter_spacing: spacing }
+}
+
+fn ink(mut v: ui.View<Act>, size: f32, face: u8, alpha: f32, spacing: f32 = 0.0) -> ui.StyleId {
+    v.style(ui.Style { font: font(size, face, spacing), color: .Some(white(alpha)) })
+}
+
+fn glass(radius: f32, active: bool) -> ui.Style {
+    // A dark tint keeps white icons readable over a bright photo.
+    let rest = ui.Color.srgb(62, 70, 88, 0.42)
+    ui.Style {
+        radius, border_w: 1.0, border: .Some(white(0.3)), bg: .Some(rest),
+        hover_bg: .Some(if active { ui.Color.srgb(130, 138, 155, 0.6) } else { rest }), pressed_bg: .Some(ui.Color.srgb(160, 168, 185, 0.7))
+    }
+}
+
+fn round(mut v: ui.View<Act>, key: str, label: str, size: f32, icon: Icon, enabled: bool, move act: Act) {
+    let st = v.style(ui.Style { opacity: if enabled { 1.0 } else { 0.6 }, ..glass(size / 2.0, enabled) })
+    v.stack(key, ui.Box { style: st, ..fixed(size, size) }) { mut v =>
+        let pad = (size - 20.0) / 2.0
+        at(mut v, "icon", pad - 1.0, pad - 1.0, 20.0, 20.0, { mut v => draw_icon(mut v, icon, 20.0, white(1.0)) })
+    }
+    if enabled { v.on_click(move act) }
+    v.describe_click_label(label)
+}
+
+fn toggle(mut v: ui.View<Act>, key: str, label: str, on: bool, enabled: bool, move act: Act) {
+    let track = v.style(ui.Style { corners: .Capsule, border_w: 1.0, border: .Some(white(0.27)),
+        bg: .Some(if on { ui.Color.srgb(83, 219, 184, 1.0) } else { white(0.2) }),
+        opacity: if enabled { 1.0 } else { 0.6 } })
+    let thumb = v.style(ui.Style { corners: .Capsule, bg: .Some(white(1.0)), shadow_blur: 3.0, shadow_dy: 1.0, shadow_alpha: 0.3 })
+    v.stack(key, ui.Box { style: track, ..fixed(39.0, 23.0) }) { mut v =>
+        at(mut v, "knob", if on { 18.0 } else { 2.0 }, 2.0, 17.0, 17.0, { mut v => v.rect("thumb", ui.Box { style: thumb, ..fixed(17.0, 17.0) }) })
+    }
+    if enabled { v.on_click(move act) }
+    v.describe_switch(on)
+    v.describe_click_label(label)
+}
+
+fn pill(mut v: ui.View<Act>, key: str, label: str, on: bool, enabled: bool, move act: Act) {
+    let base = glass(15.0, enabled)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(12.0, 7.0), font: font(12.5, ui.FACE_MEDIUM), opacity: if enabled { 1.0 } else { 0.6 },
+        color: .Some(if on { ui.Color.srgb(23, 38, 48, 1.0) } else { white(1.0) }),
+        bg: if on { .Some(white(0.95)) } else { base.bg }, hover_bg: if on { .Some(white(1.0)) } else { base.hover_bg }, ..base
+    })
+    v.row(key, ui.Box { w: .Hug, style: st }) { mut v =>
+        let text = v.style(ui.Style { font: font(12.5, ui.FACE_MEDIUM), color: .Some(if on { ui.Color.srgb(23, 38, 48, 1.0) } else { white(1.0) }) })
+        v.text("label", label, text)
+    }
+    if enabled { v.on_click(move act) }
+    v.describe_radio(on)
+}
+
+fn date_line(p: Panel, archive: bool) -> str {
+    let months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    if !valid_date(p.selected) { return "BING DAILY WALLPAPER" }
+    let parts = p.selected.split("-")
+    let month = (std.num.parse_u64(parts[1]) ?? 1) - 1
+    let text = "${months[month % 12]} ${std.num.parse_u64(parts[2]) ?? 1}, ${parts[0]}"
+    let day = if p.selected == p.tray.today { "Today  ·  $text" } else { text }
+    (if archive { "$day  ·  Archive" } else { day }).upper()
+}
+
+fn draw_panel(_w: Win, p: Panel, mut v: ui.View<Act>) {
+    let root = v.style(ui.Style { bg: .Some(ui.Color.srgb(32, 58, 82, 1.0)), clip_children: true })
+    v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        let i = shot_index(p, p.selected)
+        if i < p.shots.len() && !p.shots[i].scene.is_none() {
+            v.image("scene", ui.Size { w: PANEL_W, h: PANEL_H }, p.shots[i].scene)
+        }
+        match p.layer {
+            .Main => draw_main(p, i, mut v)
+            .Full => draw_full(p, i, mut v)
+            .Settings => draw_settings(p, i, mut v)
+        }
+        v.key(.Escape, CLEAR, .Back)
+    }
+}
+
+fn draw_main(p: Panel, i: u64, mut v: ui.View<Act>) {
+    let s = p.tray
+    let at_photo = photo_at(s.photos, p.selected)
+    let found = at_photo < s.photos.len()
+    let on = found && s.current == p.selected
+    let many = s.photos.len() > 1
+    let archive = found && (s.photos[at_photo].BingId is .None || p.shots[i].archive || (on && s.archive))
+    // The header moves the window.
+    at(mut v, "drag", 0.0, 0.0, PANEL_W, 83.0, { mut v =>
+        v.rect("area", ui.Box { h: .Fill })
+        v.on_drag { ev => if ev.kind == .Move { .Some(.Drag { dx: ev.dx, dy: ev.dy }) } else { .None } }
+        v.decorative()
+    })
+    at(mut v, "logo", 21.0, 22.0, 39.0, 39.0, { mut v => if !p.logo.is_none() { v.image("mark", ui.Size { w: 39.0, h: 39.0 }, p.logo) } })
+    at(mut v, "brand", 67.0, 24.0, 120.0, 36.0, { mut v => let st = ink(mut v, 25.0, ui.FACE_SEMIBOLD, 1.0, -0.8); v.text("name", "Luma", st) })
+    at(mut v, "refresh", 434.0, 23.0, 37.0, 37.0, { mut v => round(mut v, "b", "Refresh wallpapers", 37.0, .Refresh, !s.busy, .Refresh) })
+    at(mut v, "gear", 480.0, 23.0, 37.0, 37.0, { mut v => round(mut v, "b", "Settings", 37.0, .Gear, true, .Show { layer: .Settings }) })
+    at(mut v, "close", 526.0, 23.0, 37.0, 37.0, { mut v => round(mut v, "b", "Hide in tray", 37.0, .Close, true, .Close) })
+    if many {
+        at(mut v, "older", 20.0, 178.0, 43.0, 43.0, { mut v => round(mut v, "b", "Previous wallpaper", 43.0, .Older, true, .Older) })
+        at(mut v, "newer", 521.0, 178.0, 43.0, 43.0, { mut v => round(mut v, "b", "Next wallpaper", 43.0, .Newer, true, .Newer) })
+        v.key(.Left, CLEAR, .Older)
+        v.key(.Right, CLEAR, .Newer)
+    }
+    v.col("info", ui.Box { h: .Fixed { pt: 372.0 }, justify: .End, pad: ui.Insets { left: 25.0, right: 25.0 } }) { mut v =>
+        let small = ink(mut v, 11.0, ui.FACE_SEMIBOLD, 1.0, 1.5)
+        v.text("date", if found { date_line(p, archive) } else { "BING DAILY WALLPAPER" }, small)
+        let title = if found { photo_title(s.photos[at_photo]) } else if s.error != "" { "No wallpaper available" } else { "Finding your wallpaper…" }
+        let big = v.style(ui.Style { font: font(if title.len() > 32 { 27.0 } else { 33.0 }, ui.FACE_SEMIBOLD, -0.9),
+            color: .Some(white(1.0)), pad: ui.Insets { top: 7.0, bottom: 7.0 } })
+        v.text_box("title", title, .Fill, .Hug, big)
+        if found && s.photos[at_photo].Location != "" {
+            v.row("place", ui.Box { gap: 5.0, align: .Center, max_w: 480.0 }) { mut v =>
+                v.stack("pin", fixed(15.0, 15.0)) { mut v => draw_icon(mut v, .Place, 15.0, white(1.0)) }
+                let st = ink(mut v, 14.0, ui.FACE_REGULAR, 1.0)
+                v.text_box("where", s.photos[at_photo].Location, .Fill, .Hug, st)
+            }
+        }
+        if found && s.photos[at_photo].Credit != "" {
+            let st = v.style(ui.Style { font: font(12.0, ui.FACE_REGULAR), color: .Some(white(0.83)), pad: ui.Insets { left: 1.0, top: 4.0 } })
+            v.text_box("credit", s.photos[at_photo].Credit, .Fixed { pt: 480.0 }, .Hug, st)
+        }
+    }
+    if i < p.shots.len() && !p.shots[i].wide.is_none() {
+        at(mut v, "expand", 524.0, 334.0, 37.0, 37.0, { mut v => round(mut v, "b", "View full image", 37.0, .Expand, true, .Show { layer: .Full }) })
+    }
+    draw_dock(p, found, on, mut v)
+    let problem = if s.error != "" { s.error.clone() } else if s.offline { "Offline • Showing saved wallpapers" }
+        else if i < p.shots.len() && p.shots[i].failed { "Preview unavailable. Refresh to retry." } else { "" }
+    if problem != "" {
+        v.col("message", ui.Box { align: .Center, pad: ui.Insets { left: 40.0, top: 80.0, right: 40.0 } }) { mut v =>
+            let st = v.style(ui.Style { radius: 18.0, border_w: 1.0, border: .Some(white(0.28)), bg: .Some(night(0.72)), pad: ui.Insets.xy(15.0, 9.0) })
+            v.row("box", ui.Box { w: .Hug, style: st }) { mut v => let t = ink(mut v, 13.0, ui.FACE_REGULAR, 1.0); v.text("text", problem, t) }
+            v.describe_live_polite()
+        }
+    }
+}
+
+fn draw_dock(p: Panel, found: bool, on: bool, mut v: ui.View<Act>) {
+    let s = p.tray
+    let st = v.style(ui.Style { radius: 29.0, border_w: 1.0, border: .Some(white(0.28)), bg: .Some(night(0.26)) })
+    at(mut v, "dock", 15.0, 393.0, 554.0, 142.0, { mut v =>
+        v.rect("glass", ui.Box { h: .Fill, style: st })
+        for i in 0..p.shots.len() {
+            let x = 18.0 + i.to_f32() * 66.0
+            let shot = p.shots[i]
+            let chosen = shot.day == p.selected
+            if chosen {
+                let ring = v.style(ui.Style { radius: 15.0, border_w: 2.0, border: .Some(white(1.0)) })
+                at(mut v, "ring$i", x - 4.0, 13.0, TILE_W + 8.0, TILE_H + 8.0, { mut v => v.rect("r", ui.Box { h: .Fill, style: ring }) })
+            }
+            at(mut v, "tile$i", x, 17.0, TILE_W, TILE_H, { mut v =>
+                let tile = v.style(ui.Style { radius: 12.0, border_w: 1.0, border: .Some(white(0.25)), hover_border: .Some(white(0.8)), bg: .Some(white(0.11)), clip_children: true })
+                v.stack("photo", ui.Box { h: .Fill, style: tile }) { mut v =>
+                    if !shot.tile.is_none() { v.image("image", ui.Size { w: TILE_W, h: TILE_H }, shot.tile) }
+                    if shot.day == s.current {
+                        let dot = v.style(ui.Style { corners: .Capsule, bg: .Some(white(1.0)) })
+                        at(mut v, "current", 37.0, 31.0, 15.0, 15.0, { mut v =>
+                            v.rect("dot", ui.Box { h: .Fill, style: dot })
+                            at(mut v, "check", 2.0, 2.0, 11.0, 11.0, { mut v => draw_icon(mut v, .Check, 11.0, ui.Color.srgb(18, 43, 56, 1.0)) })
+                        })
+                    }
+                }
+                v.on_click(.Select { at: i })
+                v.describe_click_label("${shot.day} • ${photo_title(s.photos[i])}")
+            })
+        }
+        at(mut v, "daily", 18.0, 94.0, 39.0, 23.0, { mut v => toggle(mut v, "t", "Daily wallpaper", s.daily, !s.busy, .Daily) })
+        at(mut v, "label", 68.0, 96.0, 200.0, 22.0, { mut v => let t = ink(mut v, 14.0, ui.FACE_MEDIUM, 1.0); v.text("t", "Daily wallpaper", t) })
+        let ready = found && !on && !s.busy
+        at(mut v, "apply", 367.0, 83.0, 169.0, 44.0, { mut v =>
+            let dark = ui.Color.srgb(23, 37, 48, 1.0)
+            let b = v.style(ui.Style { corners: .Capsule, bg: .Some(white(0.95)), hover_bg: .Some(white(if ready { 1.0 } else { 0.95 })),
+                opacity: if ready { 1.0 } else { 0.84 }, shadow_blur: 10.0, shadow_dy: 3.0, shadow_alpha: 0.15 })
+            v.row("b", ui.Box { h: .Fill, style: b, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+                v.stack("i", fixed(20.0, 20.0)) { mut v => draw_icon(mut v, if on { .Check } else { .Screen }, 20.0, dark) }
+                let t = v.style(ui.Style { font: font(14.0, ui.FACE_SEMIBOLD), color: .Some(dark) })
+                v.text("t", if on { "On desktop" } else { "Set wallpaper" }, t)
+            }
+            if ready { v.on_click(.Apply) }
+            v.describe_click_label("Set wallpaper")
+        })
+    })
+}
+
+fn draw_full(p: Panel, i: u64, mut v: ui.View<Act>) {
+    let veil = v.style(ui.Style { bg: .Some(ui.Color.srgb(8, 12, 18, 0.9)) })
+    v.col("veil", ui.Box { h: .Fill, align: .Center, justify: .Center, style: veil }) { mut v =>
+        if i < p.shots.len() { v.image("wide", p.shots[i].size, p.shots[i].wide) }
+    }
+    v.on_click(.Back)
+    at(mut v, "collapse", 527.0, 20.0, 37.0, 37.0, { mut v => round(mut v, "b", "Close full image", 37.0, .Close, true, .Back) })
+}
+
+priv fn heading(mut v: ui.View<Act>, title: str, note: str) {
+    v.col("words", ui.Box { gap: 3.0 }) { mut v =>
+        let b = ink(mut v, 15.0, ui.FACE_SEMIBOLD, 1.0)
+        let q = ink(mut v, 12.5, ui.FACE_REGULAR, 0.78)
+        v.text("title", title, b)
+        v.text("note", note, q)
+    }
+}
+
+priv fn rule(mut v: ui.View<Act>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(white(0.13)) })
+    v.rect(key, ui.Box { h: .Fixed { pt: 1.0 }, style: st })
+}
+
+// Keep the end of a long path, which says the most.
+fn short_path(path: str) -> str {
+    let bytes = std.bytes.of_str(path)
+    if bytes.len() <= 46 { return path.clone() }
+    let from = bytes.len() - 45
+    // Start on a whole character.
+    while from < bytes.len() && (bytes[from] & 192) == 128 { from = from + 1 }
+    "…${std.bytes.to_str(bytes[from..]) ?? ""}"
+}
+
+fn draw_settings(p: Panel, i: u64, mut v: ui.View<Act>) {
+    let s = p.tray
+    let free = !s.busy
+    let veil = v.style(ui.Style { bg: .Some(night(0.62)) })
+    v.rect("veil", ui.Box { h: .Fill, style: veil })
+    let sheet = v.style(ui.Style { radius: 29.0, border_w: 1.0, border: .Some(white(0.28)), bg: .Some(ui.Color.srgb(33, 48, 69, 0.72)) })
+    v.col("sheet", ui.Box { h: .Fill, pad: ui.Insets.all(17.0) }) { mut v =>
+        v.col("card", ui.Box { h: .Fill, style: sheet, gap: 15.0, pad: ui.Insets.xy(24.0, 20.0) }) { mut v =>
+            v.row("top", ui.Box { align: .Center }) { mut v =>
+                let st = ink(mut v, 25.0, ui.FACE_SEMIBOLD, 1.0, -0.6)
+                v.text("title", "Settings", st)
+                v.space()
+                round(mut v, "done", "Back to wallpapers", 35.0, .Close, true, .Back)
+            }
+            heading(mut v, "Check for wallpapers", "Uses your local time while Luma is running.")
+            v.row("schedule", ui.Box { gap: 7.0, align: .Center }) { mut v =>
+                let mode = if s.daily { s.mode.clone() } else { "manual" }
+                pill(mut v, "hourly", "Every hour", mode == "hourly", free, .Schedule { mode: "hourly" })
+                pill(mut v, "six", "Every 6 hours", mode == "six", free, .Schedule { mode: "six" })
+                pill(mut v, "time", "Daily at…", mode == "time", free, .Schedule { mode: "time" })
+                pill(mut v, "manual", "Manual only", mode == "manual", free, .Schedule { mode: "manual" })
+                if mode == "time" {
+                    let box = v.style(ui.Style { radius: 15.0, border_w: 1.0, border: .Some(white(0.3)), bg: .Some(night(0.5)),
+                        color: .Some(white(1.0)), pad: ui.Insets.xy(13.0, 7.0) })
+                    v.field("clock", "Daily check time, as hours and minutes", p.time, ui.FieldSpec { w: .Fixed { pt: 66.0 }, h: .Fixed { pt: 32.0 }, style: box }, { move text => .Time { text } })
+                }
+            }
+            rule(mut v, "r1")
+            v.row("startup", ui.Box { align: .Center }) { mut v =>
+                heading(mut v, "Start with Windows", "Launch quietly in the system tray.")
+                toggle(mut v, "t", "Start with Windows", s.startup, free, .Startup)
+            }
+            rule(mut v, "r2")
+            v.row("folder", ui.Box { align: .Center, gap: 9.0 }) { mut v =>
+                heading(mut v, "Download folder", short_path(s.folder))
+                round(mut v, "open", "Open folder", 35.0, .Folder, free, .Folder)
+                pill(mut v, "choose", "Choose…", false, free, .Browse)
+            }
+            rule(mut v, "r3")
+            heading(mut v, "Keep wallpapers", "The current wallpaper is always kept.")
+            v.row("keep", ui.Box { gap: 6.0 }) { mut v =>
+                for days in KEEP_DAYS { pill(mut v, "k$days", keep_label(days), days == s.keepDays, free, .Keep { days }) }
+            }
+            v.space()
+            let note = ink(mut v, 12.0, ui.FACE_REGULAR, 0.78)
+            let backup = i < p.shots.len() && p.shots[i].archive
+            v.text("source", if s.error != "" { s.error.clone() } else if backup { "Backup source • Bing Wallpaper Archive on GitHub" }
+                else { "Bing • US edition   /   GitHub archive backup enabled" }, note)
+        }
+    }
+}

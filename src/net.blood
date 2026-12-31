@@ -1,0 +1,79 @@
+namespace luma
+
+// Downloads use Windows' HTTPS client, so its certificates and proxy apply.
+// These functions block and run on worker threads.
+struct Reply { status: u32 = 0, body: Vec<u8> = Vec.new() }
+
+fn split_url(url: str) -> Option<(str, str)> {
+    let rest = url.strip_prefix("https://") ?? ""
+    let slash = rest.find("/") ?? rest.len()
+    if slash == 0 { return .None }
+    let host = rest[..slash].clone()
+    for c in std.bytes.of_str(host) {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-') { return .None }
+    }
+    .Some((host, if slash == rest.len() { "/" } else { rest[slash..].clone() }))
+}
+
+fn get(url: str, limit: u64, timeout: i32) -> Reply needs { Net } {
+    let .Some((host, path)) = split_url(url) else { return Reply {} }
+    let session = Net.session(wide("Luma/0.2.0"), 4, 0, 0, 0)
+    if session == 0 { return Reply {} }
+    defer { let _ = Net.close(session) }
+    let _ = Net.timeouts(session, timeout, timeout, timeout, timeout)
+    let connection = Net.connect(session, wide(host), 443, 0)
+    if connection == 0 { return Reply {} }
+    defer { let _ = Net.close(connection) }
+    let request = Net.request(connection, wide("GET"), wide(path), 0, 0, 0, 0x800000)
+    if request == 0 { return Reply {} }
+    defer { let _ = Net.close(request) }
+    if Net.send(request, 0, 0, 0, 0, 0, 0) == 0 || Net.receive(request, 0) == 0 { return Reply {} }
+    let status: u32 = 0
+    let size: u32 = 4
+    let _ = Net.header(request, 0x20000013, 0, mut status, mut size, 0)
+    if status != 200 { return Reply { status } }
+    let body: Vec<u8> = Vec.new()
+    let part = Vec.filled<u8>(65536, 0)
+    loop {
+        let got: u32 = 0
+        if Net.read(request, mut part, 65536, mut got) == 0 { return Reply { status } }
+        if got == 0 { return Reply { status, body: move body } }
+        if body.len() + got.to_u64() > limit { return Reply { status } }
+        body.push_bytes(part[..got.to_u64()])
+    }
+}
+
+// Ask Bing, then the archive when Bing is blocked or older than what we have.
+fn fetch_feed(newest: str) -> Vec<Photo> needs { Net } {
+    for archive in [false, true] {
+        let reply = get(feed_url(archive), 16777216, if archive { 25000 } else { 10000 })
+        let photos = parse_feed(reply.body, archive) ?? Vec.new()
+        if photos.len() > 0 && photos[0].Date >= newest { return photos }
+    }
+    Vec.new()
+}
+
+struct Fetched { data: Vec<u8> = Vec.new(), archive: bool = false }
+
+// Try the wanted size, then a smaller one if it is missing, then the archive.
+fn fetch_photo(photo: Photo, size: Size) -> Fetched needs { Net } {
+    if photo.BingId is .Some(_) {
+        let reply = get(image_url(photo, size), 25165824, 10000)
+        if usable(reply.body) { return Fetched { data: move reply.body } }
+        if size == .Full && reply.status == 404 {
+            let smaller = get(image_url(photo, .Screen), 25165824, 10000)
+            if usable(smaller.body) { return Fetched { data: move smaller.body } }
+        }
+    }
+    let backup = get(image_url(photo, .Archive), 25165824, 25000)
+    if usable(backup.body) { return Fetched { data: move backup.body, archive: true } }
+    Fetched {}
+}
+
+test "only https addresses with plain host names are requested" {
+    assert split_url("https://www.bing.com/th?id=OHR.A_UHD.jpg") == .Some(("www.bing.com", "/th?id=OHR.A_UHD.jpg"))
+    assert split_url("https://bing.npanuhin.me") == .Some(("bing.npanuhin.me", "/"))
+    assert split_url("http://www.bing.com/") is .None
+    assert split_url("https://user@evil.test/") is .None
+    assert split_url("https:///x") is .None
+}

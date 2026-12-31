@@ -2,21 +2,25 @@ namespace luma
 
 // Small and panel-sized copies of the listed photos, so opening the panel does
 // not decode a 4K image. Losing one only means making it again.
-fn thumb_path(folder: str, day: str, large: bool) -> str {
+@derive(Copy, Eq)
+enum Copy { Small, Large, Archive }
+
+fn thumb_path(folder: str, day: str, kind: Copy) -> str {
     if !valid_date(day) { return "" }
-    album_path(folder, if large { "$day-large.jpg" } else { "$day.jpg" })
+    let end = match kind { .Small => "", .Large => "-large", .Archive => "-archive" }
+    album_path(folder, "$day$end.jpg")
 }
 
-fn load_thumb(folder: str, day: str, large: bool) -> Vec<u8> needs { std.sys.Fs } {
-    let path = thumb_path(folder, day, large)
+fn load_thumb(folder: str, day: str, kind: Copy) -> Vec<u8> needs { std.sys.Fs } {
+    let path = thumb_path(folder, day, kind)
     if path == "" { return Vec.new() }
     let data = std.sys.Fs.read(path) ?? Vec.new()
     if valid_jpeg(data) { data } else { Vec.new() }
 }
 
-fn save_thumb(folder: str, day: str, large: bool, data: [u8]) needs { std.sys.Fs } {
-    let path = thumb_path(folder, day, large)
-    if path == "" { return }
+fn save_thumb(folder: str, day: str, kind: Copy, data: [u8]) needs { std.sys.Fs } {
+    let path = thumb_path(folder, day, kind)
+    if path == "" || data.len() == 0 { return }
     std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { .. } => return }
     std.sys.Fs.write_atomic(path, data) catch { std.sys.IoError { .. } => return }
 }
@@ -25,8 +29,8 @@ fn save_thumb(folder: str, day: str, large: bool, data: [u8]) needs { std.sys.Fs
 fn drop_thumbs(folder: str, before: Vec<Photo>, lib: Library) needs { std.sys.Fs } {
     for photo in before {
         if photo_index(lib, photo.Date) < lib.Photos.len() { continue }
-        for large in [false, true] {
-            let path = thumb_path(folder, photo.Date, large)
+        for kind in [Copy.Small, Copy.Large, Copy.Archive] {
+            let path = thumb_path(folder, photo.Date, kind)
             if path == "" { continue }
             std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => continue }
         }
@@ -38,25 +42,25 @@ test "thumbnails are reused, validated and removed with their photo" {
         let jpg = Vec.filled<u8>(600, 255)
         jpg[1] = 216
         jpg[599] = 217
-        assert load_thumb("thumbs", "2026-01-01", false).len() == 0
-        save_thumb("thumbs", "2026-01-01", false, jpg)
-        save_thumb("thumbs", "2026-01-01", true, jpg)
-        save_thumb("thumbs", "2026-01-02", false, jpg)
-        save_thumb("thumbs", "../escape", false, jpg)
-        assert thumb_path("thumbs", "../escape", false) == ""
-        assert load_thumb("thumbs", "2026-01-01", false).len() == 600
+        assert load_thumb("thumbs", "2026-01-01", .Small).len() == 0
+        save_thumb("thumbs", "2026-01-01", .Small, jpg)
+        save_thumb("thumbs", "2026-01-01", .Large, jpg)
+        save_thumb("thumbs", "2026-01-02", .Small, jpg)
+        save_thumb("thumbs", "../escape", .Small, jpg)
+        assert thumb_path("thumbs", "../escape", .Small) == ""
+        assert load_thumb("thumbs", "2026-01-01", .Small).len() == 600
         let lib = Library { Folder: "album" }
         let first = parse_feed(r#"[{"date":"2026-01-01"},{"date":"2026-01-02"}]"#, true)?
         assert accept(mut lib, move first)
         let before = lib.Photos.clone()
         let second = parse_feed(r#"[{"date":"2026-01-02"},{"date":"2026-01-03"}]"#, true)?
         assert accept(mut lib, move second)
-        assert load_thumb("thumbs", "2026-01-01", true).len() == 600
+        assert load_thumb("thumbs", "2026-01-01", .Large).len() == 600
         drop_thumbs("thumbs", before, lib)
-        assert load_thumb("thumbs", "2026-01-01", true).len() == 0
-        assert load_thumb("thumbs", "2026-01-01", false).len() == 0
-        assert load_thumb("thumbs", "2026-01-02", false).len() == 600
-        std.sys.write_text(thumb_path("thumbs", "2026-01-02", false), "damaged")?
-        assert load_thumb("thumbs", "2026-01-02", false).len() == 0
+        assert load_thumb("thumbs", "2026-01-01", .Large).len() == 0
+        assert load_thumb("thumbs", "2026-01-01", .Small).len() == 0
+        assert load_thumb("thumbs", "2026-01-02", .Small).len() == 600
+        std.sys.write_text(thumb_path("thumbs", "2026-01-02", .Small), "damaged")?
+        assert load_thumb("thumbs", "2026-01-02", .Small).len() == 0
     }
 }

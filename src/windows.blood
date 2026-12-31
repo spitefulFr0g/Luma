@@ -1,57 +1,436 @@
 namespace luma
 
-// All text crossing the ABI uses length-delimited UTF-8. Windows owns its
-// callback queue; no Blood pointer is kept after a native call returns.
-extern service Win {
-    fn start() -> bool = "luma_start"
-    fn next(mut out: [u8]) -> u64 = "luma_next"
-    fn query(key: [u8], mut out: [u8]) -> u64 = "luma_query"
-    fn action(key: [u8], value: [u8]) -> bool = "luma_action"
-    fn item(group: [u8], title: [u8], cmd: [u8], checked: bool, enabled: bool) = "luma_item"
-    fn fetch(id: u64, url: [u8], limit: u64, timeout: u32) = "luma_fetch"
-    fn size() -> u64 = "luma_size"
-    fn read(mut out: [u8]) = "luma_read"
-    fn image(jpeg: [u8], width: u32) -> bool = "luma_image"
+// Windows calls made directly from Blood. Handles and addresses cross as u64,
+// text as NUL-terminated UTF-16. Nothing here keeps a Blood buffer after a call.
+extern service Os {
+    // Windows and messages
+    fn register(cls: WindowClass) -> u16 = "RegisterClassExW"
+    fn create(ex: u32, @ptr cls: [u16], @ptr title: [u16], style: u32, x: i32, y: i32, w: i32, h: i32,
+        parent: u64, menu: u64, instance: u64, arg: u64) -> u64 = "CreateWindowExW"
+    fn default(h: u64, msg: u32, w: u64, l: i64) -> i64 = "DefWindowProcW"
+    fn destroy(h: u64) -> i32 = "DestroyWindow"
+    fn find(@ptr cls: [u16], title: u64) -> u64 = "FindWindowW"
+    fn exists(h: u64) -> i32 = "IsWindow"
+    fn owner(h: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId"
+    fn wait(mut msg: Message, h: u64, first: u32, last: u32) -> i32 = "GetMessageW"
+    fn translate(msg: Message) -> i32 = "TranslateMessage"
+    fn dispatch(msg: Message) -> i64 = "DispatchMessageW"
+    fn send(h: u64, msg: u32, w: u64, data: Parcel) -> i64 = "SendMessageW"
+    fn set_prop(h: u64, @ptr name: [u16], value: u64) -> i32 = "SetPropW"
+    fn prop(h: u64, @ptr name: [u16]) -> u64 = "GetPropW"
+    fn take_prop(h: u64, @ptr name: [u16]) -> u64 = "RemovePropW"
+    fn named_message(@ptr name: [u16]) -> u32 = "RegisterWindowMessageW"
+    fn timer(h: u64, id: u64, ms: u32, call: u64) -> u64 = "SetTimer"
+    fn foreground(h: u64) -> i32 = "SetForegroundWindow"
+    fn active() -> u64 = "GetActiveWindow"
+    fn place(h: u64, after: i64, x: i32, y: i32, w: i32, h2: i32, flags: u32) -> i32 = "SetWindowPos"
+    fn post(h: u64, msg: u32, w: u64, l: i64) -> i32 = "PostMessageW"
+    fn attribute(h: u64, what: u32, @ptr value: [i32], bytes: u32) -> i32 = "DwmSetWindowAttribute"
+    fn cursor(mut at: Spot) -> i32 = "GetCursorPos"
+    fn monitor(at: u64, flags: u32) -> u64 = "MonitorFromPoint"
+    fn monitor_info(m: u64, mut info: MonitorInfo) -> i32 = "GetMonitorInfoW"
+    fn monitor_dpi(m: u64, kind: i32, mut x: u32, mut y: u32) -> i32 = "GetDpiForMonitor"
+    fn dpi_aware(context: i64) -> i32 = "SetProcessDpiAwarenessContext"
+    fn message_box(h: u64, @ptr text: [u16], @ptr title: [u16], kind: u32) -> i32 = "MessageBoxW"
+    // Tray icon and menu
+    fn instance(name: u64) -> u64 = "GetModuleHandleW"
+    fn icon(instance: u64, id: u64, kind: u32, w: i32, h: i32, flags: u32) -> u64 = "LoadImageW"
+    fn resource(module: u64, id: u64, kind: u64) -> u64 = "FindResourceW"
+    fn resource_size(module: u64, found: u64) -> u32 = "SizeofResource"
+    fn load(module: u64, found: u64) -> u64 = "LoadResource"
+    fn lock(loaded: u64) -> u64 = "LockResource"
+    fn best_icon(group: u64, icon: i32, w: i32, h: i32, flags: u32) -> i32 = "LookupIconIdFromDirectoryEx"
+    fn metric(i: i32) -> i32 = "GetSystemMetrics"
+    fn notify(op: u32, @ptr data: [u8]) -> i32 = "Shell_NotifyIconW"
+    fn new_menu() -> u64 = "CreatePopupMenu"
+    fn append(menu: u64, flags: u32, id: u64, @ptr text: [u16]) -> i32 = "AppendMenuW"
+    fn track(menu: u64, flags: u32, x: i32, y: i32, zero: i32, h: u64, area: u64) -> u32 = "TrackPopupMenu"
+    fn drop_menu(menu: u64) -> i32 = "DestroyMenu"
+    // Memory owned by Windows, for messages that outlive a window callback
+    fn alloc(flags: u32, n: u64) -> u64 = "GlobalAlloc"
+    fn free(p: u64) -> u64 = "GlobalFree"
+    fn peek(@ptr mut to: [u8], from: u64, n: u64) = "RtlMoveMemory"
+    fn poke(to: u64, room: u64, @ptr from: [u8], n: u64) -> i32 = "memcpy_s"
+    fn copy_text(to: u64, @ptr from: [u16]) -> u64 = "lstrcpyW"
+    // Processes
+    fn mutex(security: u64, owned: i32, @ptr name: [u16]) -> u64 = "CreateMutexW"
+    fn last_error() -> u32 = "GetLastError"
+    fn module_path(instance: u64, @ptr mut out: [u16], n: u32) -> u32 = "GetModuleFileNameW"
+    fn spawn(@ptr exe: [u16], @ptr mut line: [u16], process: u64, thread: u64, inherit: i32, flags: u32,
+        env: u64, dir: u64, @ptr startup: [u8], mut child: Child) -> i32 = "CreateProcessW"
+    fn wait_for(h: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn exit_code(h: u64, mut code: u32) -> i32 = "GetExitCodeProcess"
+    fn close(h: u64) -> i32 = "CloseHandle"
+    fn set_env(@ptr name: [u16], @ptr value: [u16]) -> i32 = "SetEnvironmentVariableW"
+    fn exit(code: u32) = "ExitProcess"
+    // Shell and settings
+    fn com_start(zero: u64, model: u32) -> i32 = "CoInitializeEx"
+    fn com_create(@ptr cls: [u8], outer: u64, context: u32, @ptr kind: [u8], mut out: u64) -> i32 = "CoCreateInstance"
+    fn com_free(p: u64) = "CoTaskMemFree"
+    fn read_text(@ptr mut out: [u16], from: u64, n: i32) -> u64 = "lstrcpynW"
+    fn folder(h: u64, id: i32, token: u64, flags: u32, @ptr mut out: [u16]) -> i32 = "SHGetFolderPathW"
+    fn open(h: u64, @ptr verb: [u16], @ptr file: [u16], args: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW"
+    fn get_wallpaper(op: u32, n: u32, @ptr mut out: [u16], flags: u32) -> i32 = "SystemParametersInfoW"
+    fn set_wallpaper(op: u32, n: u32, @ptr path: [u16], flags: u32) -> i32 = "SystemParametersInfoW"
+    fn reg_get(root: u64, @ptr key: [u16], @ptr name: [u16], flags: u32, kind: u64,
+        @ptr mut out: [u16], mut bytes: u32) -> i32 = "RegGetValueW"
+    fn reg_set(root: u64, @ptr key: [u16], @ptr name: [u16], kind: u32, @ptr text: [u16], bytes: u32) -> i32 = "RegSetKeyValueW"
+    fn reg_delete(root: u64, @ptr key: [u16], @ptr name: [u16]) -> i32 = "RegDeleteKeyValueW"
+    @c_symbol("luma_window")
+    fn window_callback() -> std.ffi.CFn<u64>
 }
 
-fn query(key: str) -> str needs { Win } {
-    let out = Vec.filled<u8>(131072, 0)
-    let n = Win.query(key, mut out)
-    std.bytes.to_str(out[..n]) ?? ""
+// Methods of Windows' COM objects, called through the address in their table.
+extern service Com {
+    @indirect fn call(method: u64, object: u64) -> u32
+    @indirect fn show(method: u64, object: u64, owner: u64) -> i32
+    @indirect fn options(method: u64, object: u64, flags: u32) -> i32
+    @indirect fn title(method: u64, object: u64, @ptr text: [u16]) -> i32
+    @indirect fn result(method: u64, object: u64, mut item: u64) -> i32
+    @indirect fn name(method: u64, object: u64, kind: u32, mut text: u64) -> i32
 }
 
-fn act(key: str, value: str) needs { Win } {
-    let _ = Win.action(key, value)
+// Safe to call from worker threads.
+shareable extern service Net {
+    fn session(@ptr agent: [u16], access: u32, proxy: u64, bypass: u64, flags: u32) -> u64 = "WinHttpOpen"
+    fn timeouts(h: u64, resolve: i32, connect: i32, send: i32, receive: i32) -> i32 = "WinHttpSetTimeouts"
+    fn connect(h: u64, @ptr host: [u16], port: u16, zero: u32) -> u64 = "WinHttpConnect"
+    fn request(h: u64, @ptr verb: [u16], @ptr path: [u16], version: u64, referrer: u64, accept: u64, flags: u32) -> u64 = "WinHttpOpenRequest"
+    fn send(h: u64, headers: u64, n: u32, body: u64, body_n: u32, total: u32, context: u64) -> i32 = "WinHttpSendRequest"
+    fn receive(h: u64, zero: u64) -> i32 = "WinHttpReceiveResponse"
+    fn header(h: u64, what: u32, name: u64, mut value: u32, mut bytes: u32, index: u64) -> i32 = "WinHttpQueryHeaders"
+    fn read(h: u64, @ptr mut out: [u8], n: u32, mut got: u32) -> i32 = "WinHttpReadData"
+    fn close(h: u64) -> i32 = "WinHttpCloseHandle"
+    fn post(h: u64, msg: u32, w: u64, l: i64) -> i32 = "PostMessageW"
 }
 
-fn body() -> Vec<u8> needs { Win } {
-    let data = Vec.filled<u8>(Win.size(), 0)
-    Win.read(mut data)
-    data
+@repr(C) @derive(Copy)
+struct WindowClass {
+    size: u32 = 80
+    style: u32 = 0
+    callback: u64
+    class_extra: i32 = 0
+    window_extra: i32 = 0
+    instance: u64
+    icon: u64 = 0
+    cursor: u64 = 0
+    background: u64 = 0
+    menu: u64 = 0
+    name: u64
+    small_icon: u64 = 0
+}
+@repr(C) @derive(Copy)
+struct Spot { x: i32 = 0, y: i32 = 0 }
+@repr(C) @derive(Copy)
+struct Message { h: u64 = 0, msg: u32 = 0, gap: u32 = 0, w: u64 = 0, l: i64 = 0, time: u32 = 0, x: i32 = 0, y: i32 = 0, end: u32 = 0 }
+@repr(C) @derive(Copy)
+struct Parcel { tag: u64 = PARCEL, bytes: u32 = 0, gap: u32 = 0, data: u64 = 0 }
+@repr(C) @derive(Copy)
+struct Child { process: u64 = 0, thread: u64 = 0, pid: u32 = 0, tid: u32 = 0 }
+@repr(C) @derive(Copy)
+struct MonitorInfo {
+    size: u32 = 40
+    left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0
+    work_left: i32 = 0, work_top: i32 = 0, work_right: i32 = 0, work_bottom: i32 = 0
+    flags: u32 = 0
 }
 
-fn menu(app: App) needs { Win } {
-    let s = app.lib
-    let free = !app.busy
-    let many = free && s.Photos.len() > 1
-    Win.item("", "Open Luma", "open", false, true)
-    Win.item("", "Set latest wallpaper", "latest", false, free)
-    Win.item("", "Previous wallpaper", "previous", false, many)
-    Win.item("", "Next wallpaper", "next", false, many)
-    Win.item("", "", "", false, false)
-    let mode = s.Schedule.Mode
-    Win.item("Schedule", "Every hour", "schedule:hourly", s.Daily && mode == "hourly", free)
-    Win.item("Schedule", "Every 6 hours", "schedule:six", s.Daily && mode == "six", free)
-    Win.item("Schedule", "Daily at ${short_time(s.Schedule.LocalTime)}…", "custom", s.Daily && mode == "time", free)
-    Win.item("Schedule", "Manual only", "schedule:manual", !s.Daily, free)
-    for days in [1u64, 7, 14, 30, 90, 0] {
-        let label = if days == 0 { "Forever" } else if days == 1 { "1 day" } else { "$days days" }
-        Win.item("Keep wallpapers", label, "keep:$days", days == s.KeepDays, free)
+const PARCEL: u64 = 0x4C756D61
+const TRAY_EVENT: u32 = 0x8001
+const WAKE_EVENT: u32 = 0x8002
+const HKCU: u64 = 0xFFFFFFFF80000001
+const RUN_KEY: str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+
+fn wide(s: str) -> Vec<u16> { std.sys.utf8_to_utf16_nul(s) }
+fn narrow(s: [u16]) -> str { std.sys.utf16_slice_to_utf8(s) ?? "" }
+
+// ---- Window messages ----
+
+@derive(Copy, Eq)
+enum Kind { Open, Menu, Tick, Close, Taskbar, Text }
+struct Event { kind: Kind, sender: u64 = 0, text: str = "" }
+
+const NODE: u64 = 24
+
+// A window callback cannot reach Blood state, so it links each event onto the
+// window itself. take_events collects them on the same thread.
+priv fn push(h: u64, kind: Kind, sender: u64, data: [u8]) needs { Os } {
+    let code: u8 = match kind { .Open => 0, .Menu => 1, .Tick => 2, .Close => 3, .Taskbar => 4, .Text => 5 }
+    let node = Os.alloc(0, NODE + data.len())
+    if node == 0 { return }
+    let bytes = Vec.filled<u8>(NODE, 0)
+    put_u64(mut bytes, 0, Os.prop(h, wide("Luma.Events")))
+    put_u64(mut bytes, 8, sender)
+    bytes.put_u32_le(16, data.len().to_u32())
+    bytes[20] = code
+    bytes.push_bytes(data)
+    let n = bytes.len()
+    if Os.poke(node, n, bytes, n) != 0 || Os.set_prop(h, wide("Luma.Events"), node) == 0 { let _ = Os.free(node); return }
+    // Windows delivers sent messages without ending a wait, so end it here.
+    let _ = Os.post(h, WAKE_EVENT, 0, 0)
+}
+
+fn take_events(h: u64) -> Vec<Event> needs { Os } {
+    let out: Vec<Event> = Vec.new()
+    let node = Os.take_prop(h, wide("Luma.Events"))
+    while node != 0 {
+        let head = Vec.filled<u8>(NODE, 0)
+        Os.peek(mut head, node, NODE)
+        let n = get_u64(head, 16) & 0xFFFFFFFF
+        let data = Vec.filled<u8>(n, 0)
+        if n > 0 { Os.peek(mut data, node + NODE, n) }
+        let kind: Kind = match head[20] { 0 => .Open, 1 => .Menu, 2 => .Tick, 3 => .Close, 4 => .Taskbar, _ => .Text }
+        out.push(Event { kind, sender: get_u64(head, 8), text: std.bytes.to_str(data) ?? "" })
+        let _ = Os.free(node)
+        node = get_u64(head, 0)
     }
-    Win.item("", "Choose download folder…", "browse", false, free)
-    Win.item("", "Open download folder", "folder", false, true)
-    Win.item("", "Settings", "settings", false, true)
-    Win.item("", "", "", false, false)
-    Win.item("", "Quit Luma", "quit", false, true)
-    act("menu", "")
+    out.reverse()
+    out
+}
+
+fn put_u64(mut b: Vec<u8>, at: u64, v: u64) {
+    b.put_u32_le(at, (v & 0xFFFFFFFF).to_u32())
+    b.put_u32_le(at + 4, (v >> 32).to_u32())
+}
+
+fn get_u64(b: [u8], at: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..8u64 { v = v | (b[at + i].to_u64() << (i * 8)) }
+    v
+}
+
+@c_fn("luma_window")
+pub fn window_message(h: u64, msg: u32, w: u64, l: i64) -> i64 needs { Os } {
+    if msg == TRAY_EVENT {
+        if l == 0x202 { push(h, .Open, 0, "") }
+        if l == 0x205 { push(h, .Menu, 0, "") }
+        return 0
+    }
+    if msg == WAKE_EVENT { return 0 }
+    if msg == 0x113 { push(h, .Tick, 0, ""); return 0 }
+    if msg == 0x10 || (msg == 0x16 && w != 0) { push(h, .Close, 0, ""); return 0 }
+    if msg == 0x4A {
+        let head = Vec.filled<u8>(24, 0)
+        Os.peek(mut head, l.to_u64(), 24)
+        let n = get_u64(head, 8) & 0xFFFFFFFF
+        if get_u64(head, 0) != PARCEL || n == 0 || n > 1048576 { return 0 }
+        let data = Vec.filled<u8>(n, 0)
+        Os.peek(mut data, get_u64(head, 16), n)
+        push(h, .Text, w, data)
+        return 1
+    }
+    if msg >= 0xC000 && msg.to_u64() == Os.prop(h, wide("Luma.Taskbar")) { push(h, .Taskbar, 0, "") }
+    Os.default(h, msg, w, l)
+}
+
+fn new_window(cls: str) -> u64 needs { Os } {
+    let instance = Os.instance(0)
+    // Windows keeps its own copy of the name once the class is registered.
+    let name = Os.alloc(0x40, 128)
+    let _ = Os.copy_text(name, wide(cls))
+    let _ = Os.register(WindowClass { callback: Os.window_callback().raw(), instance, name })
+    let _ = Os.free(name)
+    Os.create(0x80, wide(cls), wide("Luma"), 0x80000000, 0, 0, 0, 0, 0, 0, instance, 0)
+}
+
+// Send text to Luma's other process. Returns false when it has gone.
+fn tell(to: u64, from: u64, text: str) -> bool needs { Os } {
+    if to == 0 || Os.exists(to) == 0 { return false }
+    let n = text.len()
+    let copy = Os.alloc(0, n + 1)
+    if copy == 0 { return false }
+    let _ = Os.poke(copy, n, std.bytes.of_str(text), n)
+    let ok = Os.send(to, 0x4A, from, Parcel { bytes: n.to_u32(), data: copy }) == 1
+    let _ = Os.free(copy)
+    ok
+}
+
+// ---- Tray icon ----
+
+priv fn icon_data(h: u64, flags: u32) -> Vec<u8> {
+    let b = Vec.filled<u8>(976, 0)
+    b.put_u32_le(0, 976)
+    put_u64(mut b, 8, h)
+    b.put_u32_le(16, 1)
+    b.put_u32_le(20, flags)
+    b
+}
+
+priv fn put_text(mut b: Vec<u8>, at: u64, text: str, room: u64) {
+    let units = wide(text)
+    for i in 0..units.len() {
+        if i + 1 >= room { break }
+        b[at + i * 2] = (units[i] & 255).to_u8()
+        b[at + i * 2 + 1] = (units[i] >> 8).to_u8()
+    }
+}
+
+fn add_icon(h: u64) needs { Os } {
+    let b = icon_data(h, 7)
+    b.put_u32_le(24, TRAY_EVENT)
+    put_u64(mut b, 32, Os.icon(Os.instance(0), 1, 1, Os.metric(49), Os.metric(50), 0x8000))
+    put_text(mut b, 40, "Luma • Bing daily wallpaper", 128)
+    let _ = Os.notify(0, b)
+}
+
+fn remove_icon(h: u64) needs { Os } { let _ = Os.notify(2, icon_data(h, 0)) }
+
+fn notify(h: u64, text: str) needs { Os } {
+    let b = icon_data(h, 0x10)
+    put_text(mut b, 304, text, 256)
+    put_text(mut b, 820, "Luma", 64)
+    b.put_u32_le(948, 2)
+    let _ = Os.notify(1, b)
+}
+
+fn show_error(h: u64, text: str) needs { Os } { let _ = Os.message_box(h, wide(text), wide("Luma"), 0x10) }
+
+// Luma's largest icon, resized for the panel header.
+fn app_mark(size: u32) -> Option<image.Image> needs { Os } {
+    let group = Os.lock(Os.load(0, Os.resource(0, 1, 14)))
+    if group == 0 { return .None }
+    let found = Os.resource(0, Os.best_icon(group, 1, 256, 256, 0).to_u64(), 3)
+    let data = Vec.filled<u8>(Os.resource_size(0, found).to_u64(), 0)
+    let from = Os.lock(Os.load(0, found))
+    if from == 0 || data.len() == 0 { return .None }
+    let n = data.len()
+    Os.peek(mut data, from, n)
+    let picture = image.decode(data, image.Caps {}) catch { _ => return .None }
+    let small = image.resample(picture, size, size, .Bicubic) catch { _ => return .None }
+    .Some(move small)
+}
+
+// ---- Tray menu ----
+
+struct Menu { root: u64, group: u64 = 0, last: str = "", commands: Vec<str> = Vec.new() }
+
+fn Menu.item(mut m: Menu, group: str, title: str, cmd: str, checked: bool, enabled: bool) needs { Os } {
+    if group != m.last && group != "" {
+        m.group = Os.new_menu()
+        let _ = Os.append(m.root, 0x10, m.group, wide(group))
+    }
+    m.last = group.clone()
+    m.commands.push(cmd.clone())
+    let flags: u32 = (if checked { 8 } else { 0 }) | (if enabled { 0 } else { 1 })
+    let _ = Os.append(if group == "" { m.root } else { m.group }, flags, m.commands.len(), wide(title))
+}
+
+fn Menu.line(m: Menu) needs { Os } { let _ = Os.append(m.root, 0x800, 0, wide("")) }
+
+// Show the menu at the pointer and return the chosen command, if any.
+fn Menu.choose(m: Menu, h: u64) -> str needs { Os } {
+    let at = Spot {}
+    let _ = Os.cursor(mut at)
+    let _ = Os.foreground(h)
+    let id = Os.track(m.root, 0x102, at.x, at.y, 0, h, 0).to_u64()
+    let _ = Os.post(h, 0, 0, 0)
+    let _ = Os.drop_menu(m.root)
+    if id > 0 && id <= m.commands.len() { m.commands[id - 1].clone() } else { "" }
+}
+
+// ---- System settings ----
+
+fn known_folder(id: i32) -> str needs { Os } {
+    let out = Vec.filled<u16>(260, 0)
+    if Os.folder(0, id | 0x8000, 0, 0, mut out) != 0 { return "" }
+    narrow(out)
+}
+
+fn exe_path() -> str needs { Os } {
+    let out = Vec.filled<u16>(32768, 0)
+    let _ = Os.module_path(0, mut out, 32768)
+    narrow(out)
+}
+
+fn wallpaper() -> str needs { Os } {
+    let out = Vec.filled<u16>(32768, 0)
+    if Os.get_wallpaper(0x73, 32768, mut out, 0) == 0 { return "" }
+    narrow(out)
+}
+
+fn set_wallpaper(path: str) -> bool needs { Os } { Os.set_wallpaper(0x14, 0, wide(path), 3) != 0 }
+
+priv fn startup_entry() -> str needs { Os } { "\"${exe_path()}\" --tray" }
+
+fn startup_enabled() -> bool needs { Os } {
+    let out = Vec.filled<u16>(32768, 0)
+    let bytes: u32 = 65536
+    Os.reg_get(HKCU, wide(RUN_KEY), wide("Luma"), 2, 0, mut out, mut bytes) == 0 && narrow(out) == startup_entry()
+}
+
+fn toggle_startup() -> bool needs { Os } {
+    if startup_enabled() { return Os.reg_delete(HKCU, wide(RUN_KEY), wide("Luma")) == 0 }
+    let text = wide(startup_entry())
+    Os.reg_set(HKCU, wide(RUN_KEY), wide("Luma"), 1, text, (text.len() * 2).to_u32()) == 0
+}
+
+fn open_folder(path: str) needs { Os } { let _ = Os.open(0, wide("open"), wide(path), 0, 0, 1) }
+
+priv fn method(object: u64, index: u64) -> u64 needs { Os } {
+    let word = Vec.filled<u8>(8, 0)
+    Os.peek(mut word, object, 8)
+    let table = get_u64(word, 0)
+    Os.peek(mut word, table + index * 8, 8)
+    get_u64(word, 0)
+}
+
+// Ask for a folder with the standard Windows dialog. Empty when cancelled.
+fn choose_folder(owner: u64) -> str needs { Os, Com, std.Unsafe } {
+    let dialog_class: [u8; 16] = [0x9C, 0x5A, 0x1C, 0xDC, 0x8A, 0xE8, 0xDE, 0x4D, 0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7]
+    let dialog_kind: [u8; 16] = [0x88, 0x72, 0x7C, 0xD5, 0xAD, 0xD4, 0x68, 0x47, 0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60]
+    let _ = Os.com_start(0, 2)
+    let dialog: u64 = 0
+    if Os.com_create(dialog_class, 0, 1, dialog_kind, mut dialog) < 0 || dialog == 0 { return "" }
+    defer { let _ = Com.call(method(dialog, 2), dialog) }
+    // Pick folders that exist in the file system.
+    let _ = Com.options(method(dialog, 9), dialog, 0x860)
+    let _ = Com.title(method(dialog, 17), dialog, wide("Choose where Luma saves wallpapers"))
+    if Com.show(method(dialog, 3), dialog, owner) < 0 { return "" }
+    let item: u64 = 0
+    if Com.result(method(dialog, 20), dialog, mut item) < 0 || item == 0 { return "" }
+    defer { let _ = Com.call(method(item, 2), item) }
+    let text: u64 = 0
+    if Com.name(method(item, 5), item, 0x80058000, mut text) < 0 || text == 0 { return "" }
+    let out = Vec.filled<u16>(32768, 0)
+    let _ = Os.read_text(mut out, text, 32768)
+    Os.com_free(text)
+    narrow(out)
+}
+
+// Start another copy of Luma for work whose memory should go away afterwards.
+fn start_helper(args: str) -> Child needs { Os } {
+    let exe = exe_path()
+    let line = wide("\"$exe\" $args")
+    let startup = Vec.filled<u8>(104, 0)
+    startup.put_u32_le(0, 104)
+    let child = Child {}
+    // Software rendering starts sooner and needs less memory than a GPU device
+    // for one small panel that rarely changes.
+    let _ = Os.set_env(wide("BLOOD_UI_FORCE_WARP"), wide("1"))
+    // Waiting for Windows messages holds one task slot, so on a single core the
+    // panel needs more slots than cores for its pictures to load.
+    let _ = Os.set_env(wide("BLOOD_THREADS"), wide("5"))
+    if Os.spawn(wide(exe), mut line, 0, 0, 0, 0, 0, 0, startup, mut child) == 0 { return Child {} }
+    let _ = Os.close(child.thread)
+    child
+}
+
+fn running(child: Child) -> bool needs { Os } { child.process != 0 && Os.wait_for(child.process, 0) == 258 }
+
+struct Screen { left: f32, top: f32, width: f32, height: f32, scale: f32, origin_x: f32, origin_y: f32 }
+
+// The work area holding the pointer, in physical pixels.
+fn screen_at_pointer() -> Screen needs { Os } {
+    let at = Spot {}
+    let _ = Os.cursor(mut at)
+    let packed = (at.x.to_u32().to_u64()) | (at.y.to_u32().to_u64() << 32)
+    let m = Os.monitor(packed, 2)
+    let info = MonitorInfo {}
+    let _ = Os.monitor_info(m, mut info)
+    let x: u32 = 96
+    let y: u32 = 96
+    let _ = Os.monitor_dpi(m, 0, mut x, mut y)
+    Screen { left: info.work_left.to_f32(), top: info.work_top.to_f32(),
+        width: (info.work_right - info.work_left).to_f32(), height: (info.work_bottom - info.work_top).to_f32(),
+        scale: x.to_f32() / 96.0, origin_x: info.left.to_f32(), origin_y: info.top.to_f32() }
 }

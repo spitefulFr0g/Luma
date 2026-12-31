@@ -1,0 +1,130 @@
+namespace luma
+
+// Decoding, resizing and the panel's backdrop, all on the CPU.
+const PANEL_W: f32 = 584.0
+const PANEL_H: f32 = 550.0
+const HERO_H: f32 = 432.0
+
+// Decode no more detail than `want` pixels of width needs.
+fn decode(data: [u8], want: u32) -> Option<image.Image> {
+    if !valid_jpeg(data) { return .None }
+    let caps = image.Caps { max_pixels: 67108864 }
+    let .Some(head) = image.probe(data, caps) else { return .None }
+    if head.w < 100 || head.h == 0 || head.w > 8192 || head.h > 8192 { return .None }
+    let scale: u32 = 8
+    for part in [4u32, 2, 1] { if head.w * part / 8 >= want { scale = part } }
+    let picture = image.jpeg_decode_with(data, caps, image.JpegOptions { scale }) catch { _ => return .None }
+    .Some(move picture)
+}
+
+// Reading every coefficient catches a damaged file before it becomes the desktop.
+fn usable(data: [u8]) -> bool { decode(data, 1) is .Some(_) }
+
+fn reduce(picture: image.Image, width: u32) -> Vec<u8> {
+    let height = std.num.max(1u32, width * picture.h / picture.w)
+    if height > 8192 { return Vec.new() }
+    let small = image.resample(picture, width, height, .Bicubic) catch { _ => return Vec.new() }
+    image.jpeg_encode_420(small, 88) ?? Vec.new()
+}
+
+// The largest centred part of a picture with the shape w:h.
+fn cover_rect(picture: image.Image, w: u32, h: u32) -> image.Rect {
+    let wide = picture.w.to_u64() * h.to_u64()
+    let tall = picture.h.to_u64() * w.to_u64()
+    if wide > tall {
+        let cw = std.num.max(1u64, tall / h.to_u64()).to_u32()
+        return image.Rect { x: (picture.w - cw) / 2, y: 0, w: cw, h: picture.h }
+    }
+    let ch = std.num.max(1u64, wide / w.to_u64()).to_u32()
+    image.Rect { x: 0, y: (picture.h - ch) / 2, w: picture.w, h: ch }
+}
+
+fn cover(picture: image.Image, w: u32, h: u32) -> Option<image.Image> {
+    let out = image.resample_region(picture, cover_rect(picture, w, h), w, h, .Bicubic) catch { _ => return .None }
+    .Some(move out)
+}
+
+// Fit the whole picture inside the panel, for the full view.
+fn contain(picture: image.Image, w: u32, h: u32) -> Option<image.Image> {
+    let fit_h = std.num.max(1u32, w * picture.h / picture.w)
+    let (cw, ch) = if fit_h <= h { (w, fit_h) } else { (std.num.max(1u32, h * picture.w / picture.h), h) }
+    let out = image.resample(picture, cw, ch, .Bicubic) catch { _ => return .None }
+    .Some(move out)
+}
+
+// Enlarging a tiny copy is a cheap, wide blur. A little extra colour keeps the
+// glass lively, as the reflection behind the dock.
+fn blurred(picture: image.Image, w: u32, h: u32) -> Option<image.Image> {
+    let tiny = image.resample(picture, 9, 7, .Box) catch { _ => return .None }
+    for i in 0..tiny.w.to_u64() * tiny.h.to_u64() {
+        let r = tiny.pixels[i * 4].to_i32()
+        let g = tiny.pixels[i * 4 + 1].to_i32()
+        let b = tiny.pixels[i * 4 + 2].to_i32()
+        let grey = (r * 54 + g * 183 + b * 19) / 256
+        tiny.pixels[i * 4] = std.num.clamp(grey + (r - grey) * 3 / 2, 0, 255).to_u8()
+        tiny.pixels[i * 4 + 1] = std.num.clamp(grey + (g - grey) * 3 / 2, 0, 255).to_u8()
+        tiny.pixels[i * 4 + 2] = std.num.clamp(grey + (b - grey) * 3 / 2, 0, 255).to_u8()
+    }
+    let out = image.resample(tiny, w, h, .Bicubic) catch { _ => return .None }
+    .Some(move out)
+}
+
+// How strongly the shade darkens each height, from 0 to 256.
+fn shade_at(y: f32) -> u32 {
+    let stops = [(0.0f32, 0.45f32), (0.23, 0.0), (0.37, 0.0), (0.45, 0.27), (0.66, 0.60), (0.75, 0.46), (1.0, 0.40)]
+    for i in 1..stops.len() {
+        if y <= stops[i].0 {
+            let part = (y - stops[i - 1].0) / (stops[i].0 - stops[i - 1].0)
+            return ((stops[i - 1].1 + (stops[i].1 - stops[i - 1].1) * part) * 256.0).to_u32()
+        }
+    }
+    102
+}
+
+// The photo, its soft reflection and the shading, flattened into one image.
+fn backdrop(picture: image.Image, w: u32, h: u32) -> Option<image.Image> {
+    let hero_h = (h.to_f32() * HERO_H / PANEL_H).to_u32()
+    let .Some(out) = blurred(picture, w, h) else { return .None }
+    let .Some(hero) = cover(picture, w, hero_h) else { return .None }
+    let fade = (h.to_f32() * 330.0 / PANEL_H).to_u32()
+    let clear = (h.to_f32() * 398.0 / PANEL_H).to_u32()
+    let row = w.to_u64() * 4
+    for y in 0..h {
+        let dark = shade_at(y.to_f32() / h.to_f32())
+        let keep = 256 - dark
+        let photo: u32 = if y < fade { 256 } else if y >= clear { 0 } else { 256 * (clear - y) / (clear - fade) }
+        let at = y.to_u64() * row
+        for x in 0..w.to_u64() {
+            let i = at + x * 4
+            for c in 0..3u64 {
+                let soft = out.pixels[i + c].to_u32()
+                let mixed = if photo == 0 { soft } else { (hero.pixels[i + c].to_u32() * photo + soft * (256 - photo)) / 256 }
+                let tint: u32 = if c == 0 { 5 } else if c == 1 { 10 } else { 18 }
+                out.pixels[i + c] = ((mixed * keep + tint * dark) / 256).to_u8()
+            }
+            out.pixels[i + 3] = 255
+        }
+    }
+    .Some(move out)
+}
+
+test "pictures are reduced, cropped to shape and composed" {
+    let pixels = Vec.filled<u8>(400 * 200 * 4, 200)
+    let source = image.Image { w: 400, h: 200, pixels }
+    let jpeg = reduce(source, 200)
+    let .Some(copy) = decode(jpeg, 200) else { fail std.Malformed { at: 0 } }
+    assert copy.w == 200 && copy.h == 100
+    let .Some(tile) = cover(copy, 58, 51) else { fail std.Malformed { at: 1 } }
+    assert tile.w == 58 && tile.h == 51
+    assert cover_rect(copy, 100, 100) == image.Rect { x: 50, y: 0, w: 100, h: 100 }
+    let .Some(whole) = contain(copy, 584, 550) else { fail std.Malformed { at: 2 } }
+    assert whole.w == 584 && whole.h == 292
+    let .Some(scene) = backdrop(copy, 146, 138) else { fail std.Malformed { at: 3 } }
+    assert scene.pixels.len() == 146 * 138 * 4
+    // Unshaded in the middle of the photo, darkened behind the title.
+    assert scene.pixels[(138 * 30 / 100 * 146 + 70) * 4] > 190
+    assert scene.pixels[(138 * 70 / 100 * 146 + 70) * 4] < 100
+    let damaged = jpeg.clone()
+    damaged.truncate(300)
+    assert !usable(damaged)
+}

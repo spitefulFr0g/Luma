@@ -1,13 +1,15 @@
 <p align="center"><img src="artwork/luma.png" width="98" alt="Luma's smiling crescent moon and gold star"></p>
 <h1 align="center">Luma</h1>
 <p align="center">A Windows tray app that sets Bing’s daily photo as your wallpaper.</p>
-<p align="center"><a href="https://github.com/spitefulFr0g/Luma/releases/download/v0.1.2/Luma-v0.1.2-Setup-x64.exe"><strong>Install Luma v0.1.2 for Windows x64</strong></a> · <a href="https://github.com/spitefulFr0g/Luma/releases/tag/v0.1.2">Release notes and checksums</a></p>
+<p align="center"><a href="https://github.com/spitefulFr0g/Luma/releases/download/v0.2.0/Luma-v0.2.0-Setup-x64.exe"><strong>Install Luma v0.2.0 for Windows x64</strong></a> · <a href="https://github.com/spitefulFr0g/Luma/releases/tag/v0.2.0">Release notes and checksums</a></p>
 
-## Luma v0.1.2
+## Luma v0.2.0
 
-Luma now runs on [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). Blood owns the event loop, feed selection, settings, scheduling, retention, tray commands and preview requests. A C++ library provides Windows interfaces for WebView2, tray menus, WinHTTP, JPEG processing, the registry and wallpaper changes. The glass panel uses the existing HTML, CSS and JavaScript. The app no longer needs .NET.
+Luma is now written entirely in [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), including the panel. It no longer uses C++, HTML or Microsoft Edge WebView2, and installs as one program file. Blood calls Windows directly for the tray icon, menu, downloads, registry and wallpaper changes, and draws the panel with its own UI package.
 
-Blood’s Windows target is experimental. This release shares the Windows app registration, settings and photo library with v0.1.1. Quit the old copy first. Back up `%LOCALAPPDATA%\Luma\settings.json` before upgrading if you plan to switch back.
+The panel runs as a second, short-lived Luma process. Closing it ends that process, so only the small tray process stays in memory.
+
+Blood’s Windows target is experimental. This release shares the Windows app registration, settings and photo library with earlier versions. Quit the old copy first. Back up `%LOCALAPPDATA%\Luma\settings.json` before upgrading if you plan to switch back.
 
 **Luma changes your desktop on first launch.** With automatic updates enabled, it checks the US edition of Bing at launch, on each local date change and on your chosen schedule (hourly by default). When a new daily image appears, Luma downloads and applies it automatically. Pick an older photo and it stays until the next daily image arrives.
 
@@ -17,7 +19,7 @@ Blood’s Windows target is experimental. This release shares the Windows app re
 
 ### Recommended installer
 
-1. Download [Luma-v0.1.2-Setup-x64.exe](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.2/Luma-v0.1.2-Setup-x64.exe). If Luma is running, right-click the moon in the tray and choose **Quit Luma**.
+1. Download [Luma-v0.2.0-Setup-x64.exe](https://github.com/spitefulFr0g/Luma/releases/download/v0.2.0/Luma-v0.2.0-Setup-x64.exe). If Luma is running, right-click the moon in the tray and choose **Quit Luma**.
 2. Run Setup. It installs for your Windows account without administrator access. The default folder is `%LOCALAPPDATA%\Programs\Luma`. Setup adds a Start menu shortcut and offers an optional desktop shortcut.
 3. Choose **Open Luma and apply the daily wallpaper** on the last page or open **Luma** from Start later.
 4. Look for the gold moon in the notification area. If it’s hidden, open the **^** menu beside the clock. Left-click for the preview or right-click for quick actions.
@@ -27,26 +29,26 @@ Blood’s Windows target is experimental. This release shares the Windows app re
 
 ### Portable ZIP
 
-Download [Luma-v0.1.2-win-x64.zip](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.2/Luma-v0.1.2-win-x64.zip), select **Extract All** and run **Luma.exe**. Keep **LumaWin.dll** next to the executable. This option skips installation and Windows app registration.
+Download [Luma-v0.2.0-win-x64.zip](https://github.com/spitefulFr0g/Luma/releases/download/v0.2.0/Luma-v0.2.0-win-x64.zip), select **Extract All** and run **Luma.exe**. This option skips installation and Windows app registration.
 
 ### Requirements and verification
 
-Use 64-bit Windows 10 version 2004 or later, including Windows 11. If Windows reports a missing `VCRUNTIME140.dll`, install the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). The wallpaper preview uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download), normally included with Windows 11.
+Use 64-bit Windows 10 version 2004 or later, including Windows 11. If Windows reports a missing `VCRUNTIME140.dll`, install the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
-These builds are unsigned, so SmartScreen may show an unknown publisher warning. Run the command for your download and compare the hash with [SHA256SUMS.txt](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.2/SHA256SUMS.txt).
+These builds are unsigned, so SmartScreen may show an unknown publisher warning. Run the command for your download and compare the hash with [SHA256SUMS.txt](https://github.com/spitefulFr0g/Luma/releases/download/v0.2.0/SHA256SUMS.txt).
 
 ```powershell
-Get-FileHash .\Luma-v0.1.2-Setup-x64.exe -Algorithm SHA256
-Get-FileHash .\Luma-v0.1.2-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Luma-v0.2.0-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\Luma-v0.2.0-win-x64.zip -Algorithm SHA256
 ```
 
 ## Browse and switch
 
 | Preview a recent day | Choose a schedule and folder |
 | --- | --- |
-| ![An older wallpaper selected in the switcher](docs/switcher.png) | ![Settings with an 8 AM local check, folder picker and 30-day retention](docs/settings.png) |
+| ![An older wallpaper selected in the switcher](docs/switcher.png) | ![Settings with an 8 AM daily check, the download folder and 30-day retention](docs/settings.png) |
 
-Screenshots show the embedded panel rendered in Chromium with real Bing images and example settings. The Windows tray and native folder dialog are outside these captures.
+Screenshots show the Windows app with real Bing images and example settings.
 
 - Use the arrows, thumbnails or keyboard left and right keys to preview up to eight days. Choose **Set wallpaper** to apply the selection. The expand icon shows the whole photo without cropping.
 - **Refresh** reloads the gallery. Right-click the tray icon and choose **Set latest wallpaper** to fetch and apply the latest image immediately. **Previous wallpaper** and **Next wallpaper** apply their selections directly.
@@ -74,15 +76,15 @@ Images belong to their respective rights holders. Credits appear in the preview.
 2. Open **Settings → Apps → Installed apps** on Windows 11 or **Settings → Apps → Apps & features** on Windows 10.
 3. Find **Luma**, choose **Uninstall** and confirm. You can also run `unins000.exe` in Luma’s installation folder.
 
-The uninstaller removes Luma’s program files, shortcuts and the sign-in entry for this installation. It preserves your current wallpaper, downloaded photos, settings and WebView data.
+The uninstaller removes Luma’s program files, shortcuts and the sign-in entry for this installation. It preserves your current wallpaper, downloaded photos and settings.
 
 **Remove a portable copy.** Turn off **Start with Windows**, quit Luma and remove its extracted program files. Keep any downloads you saved there.
 
-**Optional reset.** Settings, reduced copies of the listed photos and WebView data are stored separately in `%LOCALAPPDATA%\Luma`. Back up any files you want to keep before removing that directory. Wallpapers normally live in **Pictures → Luma** or the download folder you selected.
+**Optional reset.** Settings and reduced copies of the listed photos are stored separately in `%LOCALAPPDATA%\Luma`. Back up any files you want to keep before removing that directory. Wallpapers normally live in **Pictures → Luma** or the download folder you selected.
 
 ## Build and test
 
-Install Blood 0.0.28 and Clang 16 or later to check and test the portable logic on Linux. Run these commands from the repository root.
+Install Blood 0.0.28 and Clang 16 or later. Run these commands from the repository root.
 
 ```sh
 blood check
@@ -95,8 +97,8 @@ For the Windows application, use an x64 Visual Studio developer shell with the D
 ./Installer/Build.ps1
 ```
 
-The script verifies pinned downloads of the Blood compiler and Microsoft WebView2 SDK, compiles the Windows bindings, tests and builds Blood, then creates Setup, the portable ZIP and checksums in `dist`. The WebView2 Runtime is separate from the SDK.
+The script verifies a pinned download of the Blood compiler, tests and builds Luma, then creates Setup, the portable ZIP and checksums in `dist`. Clang compiles the C code inside Blood’s UI package.
 
-The [Windows workflow](.github/workflows/release.yml) uses a clean runner to test the installed executable, live wallpaper application, WebView preview, restart and uninstallation. These tests change the desktop and registry and require a disposable account with internet access.
+The [Windows workflow](.github/workflows/release.yml) uses a clean runner to test the installed executable, live wallpaper changes, the panel, restart and uninstallation. These tests change the desktop and registry and require a disposable account with internet access.
 
 The icon is a still render of the [Three.js scene](artwork/index.html). Run `npm ci` in `artwork`, serve that directory with a static HTTP server and capture its transparent canvas. Append `?tray` to render the simplified face for small icon sizes. Three.js is only used to produce the artwork.

@@ -1,0 +1,67 @@
+namespace luma
+
+@derive(Copy, Eq)
+enum Icon { Refresh, Close, Gear, Older, Newer, Check, Screen, Place, Expand, Folder }
+
+priv fn pt(x: f32, y: f32, k: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: x * k, y: y * k } }
+
+priv fn path(mut c: ui.canvas.Ctx, points: [(f32, f32)], k: f32, st: ui.canvas.StrokeStyle) {
+    for i in 1..points.len() {
+        c.line(pt(points[i - 1].0, points[i - 1].1, k), pt(points[i].0, points[i].1, k), st)
+    }
+}
+
+// Line icons on a 24 by 24 grid.
+fn draw_icon(mut v: ui.View<Act>, icon: Icon, size: f32, color: ui.Color) {
+    let k = size / 24.0
+    let st = ui.canvas.StrokeStyle { width: (if icon == .Check && size < 15.0 { 3.0 } else { 1.8 }) * k, ink: color, caps: ui.CAP_ROUND }
+    v.canvas_static("icon", ui.Size { w: size, h: size }) { mut c =>
+        match icon {
+            .Refresh => {
+                c.arc(pt(12.0, 12.0, k), 8.0 * k, -5.588, -0.125, st)
+                path(mut c, [(20.0, 5.0), (20.0, 11.0), (14.0, 11.0)], k, st)
+            }
+            .Close => {
+                path(mut c, [(6.0, 6.0), (18.0, 18.0)], k, st)
+                path(mut c, [(6.0, 18.0), (18.0, 6.0)], k, st)
+            }
+            .Gear => {
+                path(mut c, [(10.0, 2.0), (14.0, 2.0), (14.7, 4.4), (17.1, 5.8), (19.5, 5.2), (21.5, 8.7), (19.7, 10.6),
+                    (19.7, 13.4), (21.5, 15.3), (19.5, 18.8), (17.1, 18.2), (14.7, 19.6), (14.0, 22.0), (10.0, 22.0),
+                    (9.3, 19.6), (6.9, 18.2), (4.5, 18.8), (2.5, 15.3), (4.3, 13.4), (4.3, 10.6), (2.5, 8.7),
+                    (4.5, 5.2), (6.9, 5.8), (9.3, 4.4), (10.0, 2.0)], k, st)
+                c.arc(pt(12.0, 12.0, k), 3.5 * k, 0.0, 6.2832, st)
+            }
+            .Older => path(mut c, [(14.0, 6.0), (8.0, 12.0), (14.0, 18.0)], k, st)
+            .Newer => path(mut c, [(10.0, 6.0), (16.0, 12.0), (10.0, 18.0)], k, st)
+            .Check => path(mut c, [(5.0, 12.0), (10.0, 17.0), (20.0, 7.0)], k, st)
+            .Screen => {
+                path(mut c, [(5.0, 4.0), (19.0, 4.0)], k, st)
+                path(mut c, [(22.0, 7.0), (22.0, 15.0)], k, st)
+                path(mut c, [(19.0, 18.0), (5.0, 18.0)], k, st)
+                path(mut c, [(2.0, 15.0), (2.0, 7.0)], k, st)
+                c.quad_bezier(pt(19.0, 4.0, k), pt(22.0, 4.0, k), pt(22.0, 7.0, k), st)
+                c.quad_bezier(pt(22.0, 15.0, k), pt(22.0, 18.0, k), pt(19.0, 18.0, k), st)
+                c.quad_bezier(pt(5.0, 18.0, k), pt(2.0, 18.0, k), pt(2.0, 15.0, k), st)
+                c.quad_bezier(pt(2.0, 7.0, k), pt(2.0, 4.0, k), pt(5.0, 4.0, k), st)
+                path(mut c, [(12.0, 18.0), (12.0, 21.0)], k, st)
+                path(mut c, [(8.0, 21.0), (16.0, 21.0)], k, st)
+            }
+            .Place => {
+                c.arc(pt(12.0, 10.0, k), 8.0 * k, 3.1416, 6.2832, st)
+                c.quad_bezier(pt(20.0, 10.0, k), pt(20.0, 15.0, k), pt(12.0, 22.0, k), st)
+                c.quad_bezier(pt(12.0, 22.0, k), pt(4.0, 15.0, k), pt(4.0, 10.0, k), st)
+                c.arc(pt(12.0, 10.0, k), 2.6 * k, 0.0, 6.2832, st)
+            }
+            .Expand => {
+                path(mut c, [(4.0, 9.0), (4.0, 4.0), (9.0, 4.0)], k, st)
+                path(mut c, [(15.0, 4.0), (20.0, 4.0), (20.0, 9.0)], k, st)
+                path(mut c, [(20.0, 15.0), (20.0, 20.0), (15.0, 20.0)], k, st)
+                path(mut c, [(9.0, 20.0), (4.0, 20.0), (4.0, 15.0)], k, st)
+            }
+            .Folder => path(mut c, [(2.0, 18.5), (2.0, 5.5), (3.5, 4.0), (9.0, 4.0), (12.0, 7.0), (20.5, 7.0), (22.0, 8.5),
+                (22.0, 18.5), (20.5, 20.0), (3.5, 20.0), (2.0, 18.5)], k, st)
+        }
+    }
+    v.decorative()
+}

@@ -1,0 +1,334 @@
+namespace luma
+
+// The panel process. It draws what the tray sends and returns commands as text.
+@derive(Copy, Eq)
+enum Win { Panel }
+
+@derive(Copy, Eq)
+enum Layer { Main, Full, Settings }
+
+enum Act {
+    Close, Back, Older, Newer, Refresh, Apply, Daily, Startup, Folder, Browse
+    Show { layer: Layer }
+    Select { at: u64 }
+    Schedule { mode: str }
+    Keep { days: u64 }
+    Time { text: str }
+    Drag { dx: f32, dy: f32 }
+}
+
+struct Shot {
+    day: str
+    scene: ui.ImageId = ui.ImageId.none()
+    wide: ui.ImageId = ui.ImageId.none()
+    size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    tile: ui.ImageId = ui.ImageId.none()
+    sharp: bool = false
+    archive: bool = false
+    failed: bool = false
+}
+
+struct Panel {
+    tray: PanelState = PanelState {}
+    layer: Layer = .Main
+    selected: str = ""
+    shots: Vec<Shot> = Vec.new()
+    logo: ui.ImageId = ui.ImageId.none()
+    time: str = "08:00"
+    editing: bool = false
+    out: Vec<str> = Vec.new()
+    jobs: Vec<Look> = Vec.new()
+    close: bool = false
+    choose: bool = false
+    move_x: f32 = 0.0
+    move_y: f32 = 0.0
+}
+
+// Pictures are read, downloaded and resized by workers.
+@derive(Copy, Eq)
+enum View { Tile, Rough, Sharp }
+struct Look { photo: Photo, view: View, folder: str }
+struct Made {
+    day: str
+    view: View
+    main: Option<image.Image> = .None
+    wide: Option<image.Image> = .None
+    archive: bool = false
+}
+
+fn shot_index(p: Panel, day: str) -> u64 {
+    for i in 0..p.shots.len() { if p.shots[i].day == day { return i } }
+    p.shots.len()
+}
+
+priv fn ask(mut p: Panel, day: str, view: View) {
+    let i = photo_at(p.tray.photos, day)
+    if i == p.tray.photos.len() { return }
+    p.jobs.push(Look { photo: p.tray.photos[i].clone(), view, folder: p.tray.thumbs.clone() })
+}
+
+fn photo_at(photos: Vec<Photo>, day: str) -> u64 {
+    for i in 0..photos.len() { if photos[i].Date == day { return i } }
+    photos.len()
+}
+
+fn select(mut p: Panel, day: str) {
+    p.selected = day.clone()
+    let i = shot_index(p, day)
+    if i == p.shots.len() || p.shots[i].sharp { return }
+    p.shots[i].failed = false
+    if p.shots[i].scene.is_none() { ask(mut p, day, .Rough) }
+    ask(mut p, day, .Sharp)
+}
+
+// Take a new state from the tray, keeping pictures that are still listed.
+fn receive(mut p: Panel, text: str) {
+    let state = std.json.decode<PanelState>(text) catch { std.json.Bad { .. } => return }
+    let shots: Vec<Shot> = Vec.new()
+    let fresh: Vec<str> = Vec.new()
+    for photo in state.photos {
+        let i = shot_index(p, photo.Date)
+        if i < p.shots.len() { shots.push(p.shots[i].clone()) } else {
+            shots.push(Shot { day: photo.Date.clone() })
+            fresh.push(photo.Date.clone())
+        }
+    }
+    p.shots = move shots
+    p.tray = move state
+    if !p.editing { p.time = p.tray.time.clone() }
+    if photo_at(p.tray.photos, p.selected) == p.tray.photos.len() {
+        p.selected = ""
+        if p.tray.photos.len() > 0 { let day = p.tray.photos[0].Date.clone(); select(mut p, day) }
+    }
+    for day in fresh { ask(mut p, day, .Tile) }
+    if p.tray.select != "" { let day = p.tray.select.clone(); select(mut p, day) }
+    if p.tray.settings { p.layer = .Settings }
+    if p.tray.custom { p.out.push("time:${p.tray.time}") }
+    if p.tray.choose { p.choose = true }
+}
+
+fn step(mut p: Panel, by: u64) {
+    let n = p.tray.photos.len()
+    if n == 0 { return }
+    let day = p.tray.photos[(photo_at(p.tray.photos, p.selected) + by) % n].Date.clone()
+    select(mut p, day)
+}
+
+fn on_act(mut p: Panel, move act: Act) {
+    match move act {
+        .Close => p.close = true
+        .Back => { if p.layer == .Main { p.close = true } else { p.layer = .Main; p.editing = false } }
+        .Older => step(mut p, 1)
+        .Newer => step(mut p, std.num.max(p.tray.photos.len(), 1u64) - 1)
+        .Refresh => {
+            let day = p.selected.clone()
+            if day != "" { select(mut p, day) }
+            for i in 0..p.shots.len() {
+                if p.shots[i].tile.is_none() { let missing = p.shots[i].day.clone(); ask(mut p, missing, .Tile) }
+            }
+            p.out.push("refresh")
+        }
+        .Apply => p.out.push("apply:${p.selected}")
+        .Daily => p.out.push("daily")
+        .Startup => p.out.push("startup")
+        .Folder => p.out.push("folder")
+        .Browse => p.choose = true
+        .Show { layer } => { p.layer = layer; p.editing = false }
+        .Select { at } => { if at < p.shots.len() { let day = p.shots[at].day.clone(); select(mut p, day) } }
+        .Schedule { mode } => p.out.push(if mode == "time" { "time:${p.tray.time}" } else { "schedule:$mode" })
+        .Keep { days } => p.out.push("keep:$days")
+        .Time { text } => {
+            p.time = move text
+            p.editing = true
+            if minute_of_day(p.time) < 1440 { p.out.push("time:${p.time}") }
+        }
+        .Drag { dx, dy } => { p.move_x = p.move_x + dx; p.move_y = p.move_y + dy }
+    }
+}
+
+fn look(job: Look, scale: f32) -> Made needs { Net, std.sys.Fs } {
+    let day = job.photo.Date.clone()
+    let archive = false
+    let data = load_thumb(job.folder, day, if job.view == .Sharp { .Large } else { .Small })
+    if data.len() == 0 && job.view == .Sharp {
+        data = load_thumb(job.folder, day, .Archive)
+        archive = data.len() > 0
+    }
+    if data.len() == 0 && job.view != .Rough {
+        let got = fetch_photo(job.photo, if job.view == .Sharp { .Screen } else { .Tile })
+        if decode(got.data, 1440) is .Some(picture) {
+            data = reduce(picture, if job.view == .Sharp { 1440 } else { 400 })
+            archive = got.archive && job.view == .Sharp
+            save_thumb(job.folder, day, if job.view == .Tile { .Small } else if archive { .Archive } else { .Large }, data)
+        }
+    }
+    let w = (PANEL_W * scale).to_u32()
+    let h = (PANEL_H * scale).to_u32()
+    let .Some(picture) = decode(data, if job.view == .Tile { (120.0 * scale).to_u32() } else { w }) else { return Made { day, view: job.view } }
+    if job.view == .Tile {
+        return Made { day, view: .Tile, main: cover(picture, (TILE_W * scale).to_u32(), (TILE_H * scale).to_u32()) }
+    }
+    Made { day, view: job.view, main: backdrop(picture, w, h), wide: contain(picture, w, h), archive }
+}
+
+fn look_loop(work: std.sync.Channel<Look>, done: std.sync.Channel<Made>, window: u64, scale: f32)
+    needs { Net, std.sys.Fs, std.tasks.Tasks } {
+    loop {
+        let job = work.recv() catch { _ => return }
+        let _ = done.try_send(look(job, scale))
+        let _ = Net.post(window, WAKE_EVENT, 0, 0)
+    }
+}
+
+priv fn upload(mut r: ui.app.Runner<Win, Act>, old: ui.ImageId, picture: Option<image.Image>) -> ui.ImageId needs { ui.WindowHost } {
+    let .Some(p) = picture else { return old }
+    let id = old
+    r.with_window(.Panel) { mut w =>
+        if !old.is_none() { w.release_image(old) }
+        id = w.upload_image(p.pixels, p.w.to_u64(), p.h.to_u64())
+    }
+    id
+}
+
+fn made(mut p: Panel, mut r: ui.app.Runner<Win, Act>, m: Made, scale: f32) needs { ui.WindowHost } {
+    let i = shot_index(p, m.day)
+    if i == p.shots.len() { return }
+    if m.view == .Tile { p.shots[i].tile = upload(mut r, p.shots[i].tile, m.main); return }
+    if m.main is .None { if m.view == .Sharp { p.shots[i].failed = true }; return }
+    if p.shots[i].sharp { return }
+    p.shots[i].scene = upload(mut r, p.shots[i].scene, m.main)
+    p.shots[i].wide = upload(mut r, p.shots[i].wide, m.wide)
+    if m.wide is .Some(w) { p.shots[i].size = ui.Size { w: w.w.to_f32() / scale, h: w.h.to_f32() / scale } }
+    p.shots[i].sharp = m.view == .Sharp
+    p.shots[i].archive = m.archive
+}
+
+fn panel_title(p: Panel) -> str {
+    let i = shot_index(p, p.selected)
+    let at = photo_at(p.tray.photos, p.selected)
+    if i == p.shots.len() || at == p.tray.photos.len() || !p.shots[i].sharp { return "Luma" }
+    "Luma - ${photo_title(p.tray.photos[at])}"
+}
+
+fn photo_title(photo: Photo) -> str { if photo.Title == "" { "Bing daily wallpaper" } else { photo.Title.clone() } }
+
+fn run_browse(tray: u64) -> u8 needs { Os, Com, std.Unsafe } {
+    let link = new_window("Luma.Panel.Window")
+    let folder = choose_folder(link)
+    if folder != "" { let _ = tell(tray, link, "browse:$folder") }
+    0
+}
+
+fn run_panel(tray: u64) -> u8 needs { Os, Net, std.sys.Fs, std.tasks.Tasks, Com, std.Unsafe, ui.WindowHost } {
+    let link = new_window("Luma.Panel.Window")
+    if !tell(tray, link, "ready") { return 2 }
+    let screen = screen_at_pointer()
+    let fit = std.num.min((screen.width - 24.0) / PANEL_W, (screen.height - 24.0) / PANEL_H)
+    // Shrink to fit a small screen, down to the smallest size that stays legible.
+    let zoom = if fit < screen.scale { std.num.max(fit / screen.scale, 0.75) } else { 1.0 }
+    let scale = screen.scale * zoom
+    let left = screen.left + screen.width - PANEL_W * scale - 12.0
+    let top = screen.top + screen.height - PANEL_H * scale - 12.0
+    let origin = ui.app.Point.new(screen.origin_x + (left - screen.origin_x) / screen.scale,
+        screen.origin_y + (top - screen.origin_y) / screen.scale)
+    let p = Panel {}
+    let work = std.sync.Channel.new<Look>(0)
+    let done = std.sync.Channel.new<Made>(0)
+    scope {
+        let a = fork { look_loop(work, done, link, scale) }
+        let b = fork { look_loop(work, done, link, scale) }
+        let c = fork { look_loop(work, done, link, scale) }
+        let d = fork { look_loop(work, done, link, scale) }
+        // Pictures load while the window is being created.
+        let msg = Message {}
+        while p.tray.today == "" {
+            if Os.wait(mut msg, 0, 0, 0) <= 0 { Os.exit(0) }
+            let _ = Os.dispatch(msg)
+            for event in take_events(link) { if event.kind == .Text { receive(mut p, event.text) } }
+        }
+        for job in move p.jobs { let _ = work.try_send(move job) }
+        p.jobs = Vec.new()
+        let r = ui.app.Runner.open<Win, Act>()
+        r.set_quit_policy(.Explicit)
+        let window: u64 = 0
+        while r.next(mut p, { p, mut sh =>
+            sh.window_with(.Panel, panel_title(p), ui.app.WindowSpec { capacity: 512, kind: .FloatingPanel {
+                size: ui.Size { w: PANEL_W, h: PANEL_H }, origin: .Some(origin), focus: .Activating } })
+            sh.on_close(.Close)
+        }, draw_panel, { mut p, move act, mut _c => on_act(mut p, move act) }) {
+            if r.has_open_error(.Panel) { Os.exit(3) }
+            if window == 0 && r.is_open(.Panel) {
+                window = Os.active()
+                if zoom < 1.0 { r.with_window(.Panel) { mut w => let _ = w.set_ui_scale((zoom * 1000.0).to_u64()) } }
+                let _ = Os.attribute(window, 33, [2i32], 4)
+                let _ = Os.place(window, -2, left.to_i32(), top.to_i32(), 0, 0, 1)
+                let _ = Os.foreground(window)
+                p.logo = upload(mut r, p.logo, app_mark((39.0 * scale).to_u32()))
+                r.invalidate(.Panel)
+            }
+            let changed = false
+            for event in take_events(link) {
+                if event.kind == .Close { Os.exit(0) }
+                if event.kind == .Text { receive(mut p, event.text); changed = true; let _ = Os.foreground(window) }
+            }
+            if r.is_open(.Panel) {
+                while done.try_recv() is .Ok(result) { made(mut p, mut r, result, scale); changed = true }
+            }
+            if p.move_x != 0.0 || p.move_y != 0.0 {
+                let (dx, dy) = (p.move_x, p.move_y)
+                p.move_x = 0.0
+                p.move_y = 0.0
+                r.with_window(.Panel) { mut w =>
+                    if w.panel_origin() is .Some((x, y)) { let _ = w.set_panel_origin(x + dx, y + dy) }
+                }
+            }
+            if p.choose {
+                p.choose = false
+                let folder = choose_folder(window)
+                if folder != "" { p.out.push("browse:$folder") }
+            }
+            for line in move p.out { if !tell(tray, link, line) { p.close = true } }
+            p.out = Vec.new()
+            for job in move p.jobs { let _ = work.try_send(move job) }
+            p.jobs = Vec.new()
+            // Ending the process returns everything the panel used.
+            if p.close || Os.exists(tray) == 0 { Os.exit(0) }
+            if changed { r.invalidate(.Panel) }
+        }
+        Os.exit(0)
+        work.close()
+        std.tasks.Task.join_ok(move a)
+        std.tasks.Task.join_ok(move b)
+        std.tasks.Task.join_ok(move c)
+        std.tasks.Task.join_ok(move d)
+    }
+    std.sync.Channel.release(move work)
+    std.sync.Channel.release(move done)
+    0
+}
+
+test "panel actions become tray commands" {
+    let p = Panel {}
+    receive(mut p, r#"{"photos":[{"Date":"2026-01-02","Title":"B","Location":"","Credit":""},{"Date":"2026-01-01","Title":"A","Location":"","Credit":""}],"today":"2026-01-02","time":"08:00","thumbs":"t"}"#)
+    assert p.selected == "2026-01-02"
+    assert p.jobs.len() == 4
+    on_act(mut p, .Older)
+    assert p.selected == "2026-01-01"
+    on_act(mut p, .Older)
+    assert p.selected == "2026-01-02"
+    on_act(mut p, .Newer)
+    assert p.selected == "2026-01-01"
+    on_act(mut p, .Apply)
+    on_act(mut p, .Time { text: "7:3" })
+    on_act(mut p, .Time { text: "07:30" })
+    on_act(mut p, .Keep { days: 0 })
+    assert p.out == ["apply:2026-01-01", "time:07:30", "keep:0"]
+    receive(mut p, r#"{"photos":[{"Date":"2026-01-03","Title":"C","Location":"","Credit":""}],"today":"2026-01-03","settings":true}"#)
+    assert p.selected == "2026-01-03"
+    assert p.time == "07:30"
+    assert p.shots.len() == 1
+    on_act(mut p, .Back)
+    assert p.layer == .Main && !p.close
+    on_act(mut p, .Back)
+    assert p.close
+}
