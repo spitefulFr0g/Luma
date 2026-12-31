@@ -324,6 +324,8 @@ fn install(mut app: App, version: str, setup: [u8]) needs { Os, Net, std.sys.Fs,
     if app.child.process != 0 { let _ = Os.wait_for(app.child.process, 3000) }
     // An open folder dialog keeps the program file in use.
     if running(app.child) || running(app.picker) {
+        // The panel was told to close, so show this from the tray.
+        app.panel = 0
         finish(mut app, "Close the folder window, then update again.")
         return
     }
