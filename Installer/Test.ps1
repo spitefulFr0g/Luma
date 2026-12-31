@@ -18,6 +18,14 @@ function Run-Setup([string]$File, [string]$Options = '') {
 if ((Test-Path $folder) -or (Test-Path $state) -or (Test-Path $photos) -or (Test-Path $key) -or
     ((Get-ItemProperty -LiteralPath $run -ErrorAction SilentlyContinue).Luma)) { throw 'Expected a clean runner.' }
 
+# Exercise the transition from the last .NET installer to the native build.
+$previous = Join-Path $env:TEMP 'Luma-v0.1.1-Setup-x64.exe'
+Invoke-WebRequest 'https://github.com/spitefulFr0g/Luma/releases/download/v0.1.1/Luma-v0.1.1-Setup-x64.exe' -OutFile $previous
+if ((Get-FileHash $previous).Hash -ne '4dc2cf6f03f1a37886a3830b0153b358bd9978b9a16e5eb3a8a1063f3943ae08') {
+    throw 'Unexpected v0.1.1 installer checksum.'
+}
+Run-Setup $previous
+if ((Get-ItemProperty $key).DisplayVersion -ne '0.1.1') { throw 'Previous release missing.' }
 Run-Setup $setup '/TASKS=desktopicon'
 $entry = Get-ItemProperty $key
 if ($entry.DisplayVersion -ne $version -or $entry.DisplayName -ne 'Luma') { throw 'Wrong Installed apps registration.' }
@@ -25,7 +33,10 @@ $uninstaller = $entry.UninstallString.Trim('"')
 foreach ($path in $exe,$link,$desktop,$uninstaller) {
     if (!(Test-Path $path)) { throw "Expected $path" }
 }
-Write-Host "Installed Luma $version with shortcuts and an uninstaller."
+if ((Get-FileHash $exe).Hash -ne (Get-FileHash 'publish/Luma/Luma.exe').Hash) {
+    throw 'Upgrade did not install the tested executable.'
+}
+Write-Host "Upgraded Luma 0.1.1 to $version with shortcuts and an uninstaller."
 
 New-Item -ItemType Directory -Path $state,$photos -Force | Out-Null
 @{ Daily = $false; Folder = $photos } | ConvertTo-Json | Set-Content "$state\settings.json"

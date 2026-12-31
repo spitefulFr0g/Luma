@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       draft:
-        description: Create an unpublished Blood preview after verification
+        description: Stage a versioned draft after Windows verification
         type: boolean
         default: false
 permissions:
@@ -40,7 +40,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  preview:
+  draft:
     needs: windows
     if: inputs.draft && github.ref == 'refs/heads/blood'
     permissions:
@@ -57,4 +57,11 @@ jobs:
         run: |
           cd dist
           sha256sum -c SHA256SUMS.txt
-          gh release create "blood-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "Luma Blood preview" --notes "Windows x64 build from the Blood branch." *.exe *.zip SHA256SUMS.txt
+          set -- Luma-v*-Setup-x64.exe
+          test "$#" = 1
+          version=${1#Luma-v}
+          version=${version%-Setup-x64.exe}
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Luma v$version" --notes "Windows x64 installer and portable ZIP" \
+            "$1" "Luma-v$version-win-x64.zip" SHA256SUMS.txt

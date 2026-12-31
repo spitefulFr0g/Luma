@@ -234,7 +234,7 @@ void download(const Request& req, Event& out) {
     url.dwHostNameLength = url.dwUrlPathLength = DWORD(-1);
     if (!WinHttpCrackUrl(req.url.c_str(),0,0,&url) || url.nScheme != INTERNET_SCHEME_HTTPS) return;
     wstring host(url.lpszHostName,url.dwHostNameLength), path(url.lpszUrlPath,url.dwUrlPathLength);
-    Http session{WinHttpOpen(L"Luma/0.2.0",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,0)};
+    Http session{WinHttpOpen(L"Luma/0.1.2",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,0)};
     if (!session.h) return;
     WinHttpSetTimeouts(session.h,req.timeout,req.timeout,req.timeout,req.timeout);
     Http connection{WinHttpConnect(session.h,host.c_str(),url.nPort,0)};

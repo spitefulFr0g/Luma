@@ -1,13 +1,13 @@
 <p align="center"><img src="artwork/luma.png" width="98" alt="Luma's smiling crescent moon and gold star"></p>
 <h1 align="center">Luma</h1>
 <p align="center">A Windows tray app that sets Bing’s daily photo as your wallpaper.</p>
-<p align="center"><a href="https://github.com/spitefulFr0g/Luma/actions?query=branch%3Ablood+is%3Asuccess"><strong>Windows builds from this branch</strong></a> · <a href="https://github.com/spitefulFr0g/Luma/releases/tag/v0.1.1">Previous C# release</a></p>
+<p align="center"><a href="https://github.com/spitefulFr0g/Luma/releases/download/v0.1.2/Luma-v0.1.2-Setup-x64.exe"><strong>Install Luma v0.1.2 for Windows x64</strong></a> · <a href="https://github.com/spitefulFr0g/Luma/releases/tag/v0.1.2">Release notes and checksums</a></p>
 
-## Blood preview
+## Luma v0.1.2
 
-This branch ports Luma to [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). Blood owns the event loop, feed selection, settings, scheduling, retention, tray commands and preview requests. A C++ library provides Windows interfaces for WebView2, tray menus, WinHTTP, JPEG processing, the registry and wallpaper changes. The glass panel uses the existing HTML, CSS and JavaScript. The app no longer needs .NET.
+Luma now runs on [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). Blood owns the event loop, feed selection, settings, scheduling, retention, tray commands and preview requests. A C++ library provides Windows interfaces for WebView2, tray menus, WinHTTP, JPEG processing, the registry and wallpaper changes. The glass panel uses the existing HTML, CSS and JavaScript. The app no longer needs .NET.
 
-Blood’s Windows target is experimental. The preview shares the Windows app registration, settings and photo library with v0.1.1. Quit the old copy first. Back up `%LOCALAPPDATA%\Luma\settings.json` before trying the preview if you plan to switch back.
+Blood’s Windows target is experimental. This release shares the Windows app registration, settings and photo library with v0.1.1. Quit the old copy first. Back up `%LOCALAPPDATA%\Luma\settings.json` before upgrading if you plan to switch back.
 
 **Luma changes your desktop on first launch.** With automatic updates enabled, it checks the US edition of Bing at launch, on each local date change and on your chosen schedule (hourly by default). When a new daily image appears, Luma downloads and applies it automatically. Pick an older photo and it stays until the next daily image arrives.
 
@@ -17,7 +17,7 @@ Blood’s Windows target is experimental. The preview shares the Windows app reg
 
 ### Recommended installer
 
-1. Open the [tested Blood build](https://github.com/spitefulFr0g/Luma/actions/runs/53009445035). Download the **Luma-Blood-Windows** artifact while signed in to GitHub and extract it. Run **Luma-v0.2.0-Setup-x64.exe** after quitting any running copy.
+1. Download [Luma-v0.1.2-Setup-x64.exe](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.2/Luma-v0.1.2-Setup-x64.exe). If Luma is running, right-click the moon in the tray and choose **Quit Luma**.
 2. Run Setup. It installs for your Windows account without administrator access. The default folder is `%LOCALAPPDATA%\Programs\Luma`. Setup adds a Start menu shortcut and offers an optional desktop shortcut.
 3. Choose **Open Luma and apply the daily wallpaper** on the last page or open **Luma** from Start later.
 4. Look for the gold moon in the notification area. If it’s hidden, open the **^** menu beside the clock. Left-click for the preview or right-click for quick actions.
@@ -27,16 +27,17 @@ Blood’s Windows target is experimental. The preview shares the Windows app reg
 
 ### Portable ZIP
 
-From the same build, open **Luma-v0.2.0-win-x64.zip**, select **Extract All** and run **Luma.exe**. Keep **LumaWin.dll** next to the executable. This option skips installation and Windows app registration.
+Download [Luma-v0.1.2-win-x64.zip](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.2/Luma-v0.1.2-win-x64.zip), select **Extract All** and run **Luma.exe**. Keep **LumaWin.dll** next to the executable. This option skips installation and Windows app registration.
 
 ### Requirements and verification
 
-Use 64-bit Windows 10 version 2004 or later, including Windows 11. If Windows reports a missing `VCRUNTIME140.dll`, install the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). The preview uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download), normally included with Windows 11.
+Use 64-bit Windows 10 version 2004 or later, including Windows 11. If Windows reports a missing `VCRUNTIME140.dll`, install the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). The wallpaper preview uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download), normally included with Windows 11.
 
-These builds are unsigned, so SmartScreen may show an unknown publisher warning. Compare the PowerShell output with **SHA256SUMS.txt** in the build artifact.
+These builds are unsigned, so SmartScreen may show an unknown publisher warning. Run the command for your download and compare the hash with [SHA256SUMS.txt](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.2/SHA256SUMS.txt).
 
 ```powershell
-Get-FileHash .\Luma-v0.2.0-Setup-x64.exe, .\Luma-v0.2.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Luma-v0.1.2-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\Luma-v0.1.2-win-x64.zip -Algorithm SHA256
 ```
 
 ## Browse and switch
