@@ -1,7 +1,7 @@
 <p align="center"><img src="artwork/luma.png" width="98" alt="Luma's smiling crescent moon and gold star"></p>
 <h1 align="center">Luma</h1>
 <p align="center">A Windows tray app that sets Bing’s daily photo as your wallpaper.</p>
-<p align="center"><a href="https://github.com/spitefulFr0g/Luma/releases/download/v0.1.0/Luma-v0.1.0-win-x64.zip"><strong>Download for Windows x64</strong></a> · <a href="https://github.com/spitefulFr0g/Luma/releases/tag/v0.1.0">Release notes and checksum</a></p>
+<p align="center"><a href="https://github.com/spitefulFr0g/Luma/releases/download/v0.1.1/Luma-v0.1.1-Setup-x64.exe"><strong>Install for Windows x64</strong></a> · <a href="https://github.com/spitefulFr0g/Luma/releases/tag/v0.1.1">Release notes and checksums</a></p>
 
 **Luma changes your desktop on first launch.** With automatic updates enabled, it checks the US edition of Bing at launch, on each local date change and on your chosen schedule (hourly by default). When a new daily image appears, Luma downloads and applies it automatically. Pick an older photo and it stays until the next daily image arrives.
 
@@ -9,16 +9,28 @@
 
 ## Install on Windows
 
-1. Download [Luma-v0.1.0-win-x64.zip](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.0/Luma-v0.1.0-win-x64.zip) from the release. The GitHub source archives contain the development project.
-2. Right-click the ZIP and select **Extract All**. Choose a permanent location in your user folder. Keep the extracted files together.
-3. Open the extracted **Luma** folder and run **Luma.exe**. The included .NET runtime works on 64-bit Intel and AMD Windows PCs. The preview needs [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download), normally included with Windows 11.
-4. Look for the gold moon in the notification area. If it’s hidden, open the **^** menu beside the clock. Left-click for the preview or right-click for quick actions.
-5. For automatic updates after restarting, turn on **Settings → Start with Windows**. This optional setting starts Luma in the tray at sign-in.
+### Recommended installer
 
-The executable is unsigned. Windows SmartScreen may show an unknown publisher warning. To check the download, run the following in PowerShell from the download folder and compare the result with the release’s **SHA256SUMS.txt**.
+1. Download [Luma-v0.1.1-Setup-x64.exe](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.1/Luma-v0.1.1-Setup-x64.exe). If Luma is already running, right-click the moon in the notification area and choose **Quit Luma**.
+2. Run Setup. It installs for your Windows account without administrator access. The default folder is `%LOCALAPPDATA%\Programs\Luma`. Setup adds a Start menu shortcut and offers an optional desktop shortcut.
+3. Choose **Open Luma and apply the daily wallpaper** on the last page or open **Luma** from Start later.
+4. Look for the gold moon in the notification area. If it’s hidden, open the **^** menu beside the clock. Left-click for the preview or right-click for quick actions.
+5. To start Luma in the tray at sign-in, turn on **Settings → Start with Windows**.
+
+**Moving from the v0.1.0 ZIP?** Turn off **Start with Windows** in the old copy, quit it, then run Setup. The installed app uses your existing settings and wallpapers. You can remove the old extracted program files once the installed copy works. Keep any photos you saved in the old folder.
+
+### Portable ZIP
+
+Download [Luma-v0.1.1-win-x64.zip](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.1/Luma-v0.1.1-win-x64.zip), select **Extract All**, then run **Luma.exe** from the extracted folder. Keep the files together. This option skips installation and Windows app registration.
+
+### Requirements and verification
+
+Both downloads include .NET for 64-bit Intel and AMD PCs. Setup requires Windows 10 version 2004 or later, including Windows 11. The preview uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download), normally included with Windows 11.
+
+These builds are unsigned, so SmartScreen may show an unknown publisher warning. In PowerShell, run the following from your download folder and compare the hash with [SHA256SUMS.txt](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.1/SHA256SUMS.txt). For the portable version, substitute the ZIP filename.
 
 ```powershell
-Get-FileHash .\Luma-v0.1.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Luma-v0.1.1-Setup-x64.exe -Algorithm SHA256
 ```
 
 ## Browse and switch
@@ -45,9 +57,21 @@ Luma asks Bing for the US daily archive and requests UHD images. If Bing’s fee
 
 Images belong to their respective rights holders. Credits appear in the preview. Luma is independent of Microsoft and the archive maintainers.
 
-## Update or remove
+## Update or uninstall
 
-Quit Luma before replacing its application folder. To uninstall, turn off **Start with Windows**, quit from the tray and delete the extracted folder. Settings and local WebView data live in `%LOCALAPPDATA%\Luma`. Remove that directory separately to reset them. Saved photos remain in your chosen folder. Choose another Windows background before deleting the active photo.
+**Update an installed copy.** Right-click the moon and choose **Quit Luma**, then run the newer installer in the same folder.
+
+**Uninstall an installed copy.**
+
+1. Right-click the moon in the tray and choose **Quit Luma**. Closing the preview alone leaves the app running.
+2. Open **Settings → Apps → Installed apps** on Windows 11 or **Settings → Apps → Apps & features** on Windows 10.
+3. Find **Luma**, choose **Uninstall** and confirm. You can also run `unins000.exe` in Luma’s installation folder.
+
+The uninstaller removes Luma’s program files, shortcuts and the sign-in entry for this installation. It preserves your current wallpaper, downloaded photos, settings and WebView data.
+
+**Remove a portable copy.** Turn off **Start with Windows**, quit Luma and remove its extracted program files. Keep any downloads you saved there.
+
+**Optional reset.** Settings and WebView data are stored separately in `%LOCALAPPDATA%\Luma`. Back up any files you want to keep before removing that directory. Wallpapers normally live in **Pictures → Luma** or the download folder you selected.
 
 ## Build and test
 
@@ -60,6 +84,14 @@ dotnet run --project Tests -c Release -- --live
 dotnet publish Desktop/Luma.csproj -c Release -r win-x64 --self-contained true -o publish
 ```
 
-The optional live tests contact Bing and the archive, including a run with Bing deliberately blocked. Core tests and cross-compilation work on Linux. The tray app requires Windows. The release was [built on Windows](https://github.com/spitefulFr0g/Luma/actions/runs/53004520330). A [Windows smoke test](https://github.com/spitefulFr0g/Luma/actions/runs/53004720341) checks startup, the downloaded file and the active wallpaper path recorded by Windows. The native tray menu and sign-in experience still need hands-on testing.
+The optional live tests contact Bing and the archive, including a run with Bing deliberately blocked. Core tests and cross-compilation work on Linux. The tray app requires Windows.
+
+To package the installer and portable ZIP, install [Inno Setup 6.3 or newer](https://jrsoftware.org/isdl.php) on Windows. Start with a clean `publish/Luma` output directory and run the following from the repository root in PowerShell 7.
+
+```powershell
+./Installer/Build.ps1
+```
+
+The script writes Setup, the portable ZIP and SHA-256 checksums to `dist`. The [Windows release workflow](.github/workflows/release.yml) tests installation, tray startup, reinstallation, removal and preservation of user data on a disposable runner. Run the installer tests only in a clean Windows test account because they change that account’s startup and installation settings.
 
 The icon is a still render of the [Three.js scene](artwork/index.html). Run `npm ci` in `artwork`, serve that directory with a static HTTP server and capture its transparent canvas. Append `?tray` to render the simplified face for small icon sizes. Three.js is only used to produce the artwork.
