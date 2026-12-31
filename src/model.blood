@@ -144,6 +144,53 @@ fn prune(mut lib: Library, active: str, seconds: i64) needs { std.sys.Fs } {
     }
 }
 
+// Delete chosen downloads. The wallpaper in use and files that were changed
+// since Luma saved them stay. Returns how many could not be removed.
+fn remove_saved(mut lib: Library, paths: Vec<str>, active: str) -> u64 needs { std.sys.Fs } {
+    let left: u64 = 0
+    let i = lib.Downloads.len()
+    while i > 0 {
+        i = i - 1
+        let file = lib.Downloads[i].clone()
+        if !paths.contains(file.Path) || !in_folder(file, lib.Folder) { continue }
+        if file.Path == active || lib.AppliedPath == .Some(file.Path.clone()) || !intact(file) { left = left + 1; continue }
+        std.sys.Fs.remove(file.Path) catch { std.sys.IoError { .. } => { left = left + 1; continue } }
+        let _ = lib.Downloads.remove(i) catch { std.NotFound {} => continue }
+    }
+    left
+}
+
+fn size_label(bytes: u64) -> str {
+    let tenths = bytes * 10 / 1048576
+    if tenths >= 10240 { return "${tenths / 10240}.${tenths % 10240 / 1024} GB" }
+    if tenths >= 100 { "${tenths / 10} MB" } else { "${tenths / 10}.${tenths % 10} MB" }
+}
+
+test "only chosen, unchanged downloads that are not in use are removed" {
+    provide { std.sys.MemFs } {
+        let lib = Library { Folder: "album" }
+        let jpg = Vec.filled<u8>(600, 255)
+        jpg[1] = 216
+        jpg[599] = 217
+        let t = std.time.Timestamp { ns: 1700000000000000000 }
+        let chosen = store(mut lib, "2023-11-11", jpg, false, t)?
+        let other = store(mut lib, "2023-11-12", jpg, false, t)?
+        let edited = store(mut lib, "2023-11-13", jpg, false, t)?
+        let active = store(mut lib, "2023-11-14", jpg, false, t)?
+        std.sys.write_text(edited, "modified")?
+        let personal = std.path.join("album", "holiday.jpg")
+        std.sys.write_text(personal, "personal")?
+        assert remove_saved(mut lib, [chosen.clone(), edited.clone(), active.clone(), personal.clone()], active) == 2
+        assert !std.sys.Fs.exists(chosen)?
+        assert std.sys.Fs.exists(other)? && std.sys.Fs.exists(edited)? && std.sys.Fs.exists(active)? && std.sys.Fs.exists(personal)?
+        assert lib.Downloads.len() == 3
+    }
+    assert size_label(0) == "0.0 MB"
+    assert size_label(3565159) == "3.4 MB"
+    assert size_label(120 * 1048576) == "120 MB"
+    assert size_label(1610612736) == "1.5 GB"
+}
+
 test "retention protects active, edited and unrelated files" {
     provide { std.sys.MemFs } {
         let lib = Library { Folder: "album", KeepDays: 7 }

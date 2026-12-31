@@ -194,15 +194,17 @@ struct PanelState {
 
 // A photo that is already in the download folder.
 @derive(std.Json)
-struct Saved { day: str, path: str }
+struct Saved { day: str, path: str, size: u64 = 0, used: bool = false }
 
-fn saved(lib: Library) -> Vec<Saved> needs { std.sys.Fs } {
+fn saved(lib: Library, active: str) -> Vec<Saved> needs { std.sys.Fs } {
     let out: Vec<Saved> = Vec.new()
     for file in lib.Downloads {
-        if in_folder(file, lib.Folder) && (std.sys.Fs.exists(file.Path) ?? false) {
-            out.push(Saved { day: file.Date.clone(), path: file.Path.clone() })
-        }
+        if !in_folder(file, lib.Folder) { continue }
+        let stat = std.sys.Fs.stat(file.Path) catch { std.sys.IoError { .. } => continue }
+        out.push(Saved { day: file.Date.clone(), path: file.Path.clone(), size: stat.len,
+            used: file.Path == active || lib.AppliedPath == .Some(file.Path.clone()) })
     }
+    out.reverse()
     out
 }
 
@@ -217,7 +219,7 @@ fn panel_state(app: App) -> PanelState needs { Os, std.sys.Clock, std.sys.Fs } {
         startup: startup_enabled(), current: current_day(app.lib, current),
         settings: app.settings, custom: app.custom, choose: app.choose, busy: app.busy, offline: app.offline,
         error: app.error.clone(), today: now().day, archive,
-        update: app.release.version.clone(), updating: app.updating, saved: saved(app.lib)
+        update: app.release.version.clone(), updating: app.updating, saved: saved(app.lib, current)
     }
 }
 

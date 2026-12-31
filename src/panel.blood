@@ -5,13 +5,15 @@ namespace luma
 enum Win { Panel }
 
 @derive(Copy, Eq)
-enum Layer { Main, Full, Settings, Backlog }
+enum Layer { Main, Full, Settings, Backlog, Storage }
 
 enum Act {
-    Close, Back, Older, Newer, Refresh, Apply, Daily, Startup, Folder, Browse, Update
+    Close, Back, Older, Newer, Refresh, Apply, Daily, Startup, Folder, Browse, Update, MarkAll, Remove
     Show { layer: Layer }
     Select { day: str }
     Month { month: str }
+    Mark { path: str }
+    Page { page: u64 }
     Schedule { mode: str }
     Keep { days: u64 }
     Time { text: str }
@@ -39,6 +41,8 @@ struct Panel {
     backlog: Vec<Photo> = Vec.new()
     loading: bool = false
     missing: bool = false
+    marked: Vec<str> = Vec.new()
+    page: u64 = 0
     tiles: Vec<Look> = Vec.new()
     flying: u64 = 0
     room: u64 = 3
@@ -138,7 +142,12 @@ fn fill_month(mut p: Panel, move photos: Vec<Photo>) {
     }
     let fresh: Vec<str> = Vec.new()
     for photo in p.backlog {
-        if shot_index(p, photo.Date) < p.shots.len() { continue }
+        let i = shot_index(p, photo.Date)
+        if i < p.shots.len() {
+            // The storage page knows only the day.
+            if i >= p.tray.photos.len() { p.shots[i].photo = photo.clone() }
+            continue
+        }
         p.shots.push(Shot { photo: photo.clone() })
         fresh.push(photo.Date.clone())
     }
@@ -185,6 +194,10 @@ fn receive(mut p: Panel, text: str) {
         if p.tray.photos.len() > 0 { let day = p.tray.photos[0].Date.clone(); select(mut p, day) }
     }
     for day in fresh { ask(mut p, day, .Tile) }
+    let marked: Vec<str> = Vec.new()
+    for s in p.tray.saved { if !s.used && p.marked.contains(s.path) { marked.push(s.path.clone()) } }
+    p.marked = move marked
+    if p.layer == .Storage { let page = p.page; show_page(mut p, page) }
     if p.tray.select != "" { let day = p.tray.select.clone(); select(mut p, day) }
     if p.tray.settings { p.layer = .Settings }
     if p.tray.custom { p.out.push("time:${p.tray.time}") }
@@ -204,7 +217,7 @@ fn step(mut p: Panel, older: u64, newer: u64) {
 fn on_act(mut p: Panel, move act: Act) {
     match move act {
         .Close => p.close = true
-        .Back => { if p.layer == .Main { p.close = true } else { p.layer = .Main; p.editing = false } }
+        .Back => { if p.layer == .Main { p.close = true } else if p.layer == .Storage { p.layer = .Settings } else { p.layer = .Main; p.editing = false } }
         .Older => step(mut p, 1, 0)
         .Newer => step(mut p, 0, 1)
         .Refresh => {
@@ -227,6 +240,7 @@ fn on_act(mut p: Panel, move act: Act) {
         .Show { layer } => {
             p.layer = layer
             p.editing = false
+            if layer == .Storage { p.marked = Vec.new(); show_page(mut p, 0) }
             // Return to the month last looked at, or start with this one.
             if layer == .Backlog && (p.month == "" || p.missing) {
                 let month = if p.month != "" { p.month.clone() } else { month_name(this_year(p), this_month(p)) }
@@ -234,6 +248,18 @@ fn on_act(mut p: Panel, move act: Act) {
             }
         }
         .Select { day } => { p.layer = .Main; select(mut p, day) }
+        .Mark { path } => {
+            let i: u64 = 0
+            while i < p.marked.len() && p.marked[i] != path { i = i + 1 }
+            if i == p.marked.len() { p.marked.push(path) } else { let _ = p.marked.remove(i) catch { std.NotFound {} => return } }
+        }
+        .MarkAll => {
+            let all = p.marked.len() == removable(p)
+            p.marked = Vec.new()
+            if !all { for s in p.tray.saved { if !s.used { p.marked.push(s.path.clone()) } } }
+        }
+        .Page { page } => show_page(mut p, page)
+        .Remove => if p.marked.len() > 0 { p.out.push("remove:${std.json.encode(p.marked)}") }
         .Month { month } => open_month(mut p, month)
         .Schedule { mode } => p.out.push(if mode == "time" { "time:${p.tray.time}" } else { "schedule:$mode" })
         .Keep { days } => p.out.push("keep:$days")
@@ -305,6 +331,28 @@ fn look_loop(work: std.sync.Channel<Look>, done: std.sync.Channel<Made>, window:
         let _ = done.try_send(look(job, scale, session))
         let _ = Net.post(window, WAKE_EVENT, 0, 0)
     }
+}
+
+const PAGE: u64 = 32
+
+fn pages(p: Panel) -> u64 { std.num.max((p.tray.saved.len() + PAGE - 1) / PAGE, 1u64) }
+
+// Make sure the downloads on this page have a picture.
+fn show_page(mut p: Panel, page: u64) {
+    p.page = std.num.min(page, pages(p) - 1)
+    for i in p.page * PAGE..std.num.min((p.page + 1) * PAGE, p.tray.saved.len()) {
+        let day = p.tray.saved[i].day.clone()
+        if shot_index(p, day) < p.shots.len() { continue }
+        p.shots.push(Shot { photo: Photo { Date: day.clone(), Title: "", Location: "", Credit: "" } })
+        ask(mut p, day, .Tile)
+    }
+}
+
+// How many downloads can be removed. The wallpaper in use cannot.
+fn removable(p: Panel) -> u64 {
+    let n: u64 = 0
+    for s in p.tray.saved { if !s.used { n = n + 1 } }
+    n
 }
 
 priv fn upload(mut r: ui.app.Runner<Win, Act>, old: ui.ImageId, picture: Option<image.Image>) -> ui.ImageId needs { ui.WindowHost } {
@@ -518,4 +566,28 @@ test "any month opens, and a picked photo can be set after leaving it" {
     assert shot_index(p, "2026-12-31") < p.shots.len()
     receive(mut p, r#"{"photos":[{"Date":"2027-01-01","Title":"Better","Location":"","Credit":"","BingId":"OHR.A"}],"today":"2027-01-01"}"#)
     assert p.shots[0].photo.Title == "Better" && p.shots[0].photo.BingId == .Some("OHR.A")
+}
+
+test "downloads are chosen one by one or all at once, except the one in use" {
+    let p = Panel {}
+    let state = r#"{"photos":[],"today":"2026-12-31","saved":[{"day":"2026-12-31","path":"a","size":5,"used":true},{"day":"2026-12-30","path":"b","size":6},{"day":"2026-12-29","path":"c","size":7}]}"#
+    receive(mut p, state)
+    on_act(mut p, .Show { layer: .Storage })
+    assert p.shots.len() == 3 && p.tiles.len() == 3
+    on_act(mut p, .Remove)
+    assert p.out.len() == 0
+    on_act(mut p, .Mark { path: "b" })
+    assert p.marked == ["b"]
+    on_act(mut p, .MarkAll)
+    assert p.marked == ["b", "c"]
+    on_act(mut p, .MarkAll)
+    assert p.marked.len() == 0
+    on_act(mut p, .MarkAll)
+    on_act(mut p, .Mark { path: "b" })
+    on_act(mut p, .Remove)
+    assert p.out == [r#"remove:["c"]"#]
+    receive(mut p, r#"{"photos":[],"today":"2026-12-31","saved":[{"day":"2026-12-30","path":"b","size":6}]}"#)
+    assert p.marked.len() == 0
+    on_act(mut p, .Back)
+    assert p.layer == .Settings
 }

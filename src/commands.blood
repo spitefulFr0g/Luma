@@ -127,6 +127,10 @@ fn command(mut app: App, cmd: str) needs { Os, std.sys.Fs, std.sys.Clock } {
     } else if key == "folder" {
         std.sys.Fs.make_dir_all(app.lib.Folder) catch { std.sys.IoError { .. } => { app.error = "Could not open folder." } }
         if app.error == "" { open_folder(app.lib.Folder) }
+    } else if key == "remove" {
+        let paths = std.json.decode<Vec<str>>(value) catch { std.json.Bad { .. } => return }
+        let left = remove_saved(mut app.lib, paths, wallpaper())
+        if left > 0 { app.error = "Kept $left ${if left == 1 { "photo that is" } else { "photos that are" }} in use or changed." }
     } else if key == "startup" {
         if !toggle_startup() { app.error = "Could not change Windows startup." }
     } else if setting(mut app.lib, key, value) {

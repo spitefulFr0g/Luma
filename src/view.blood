@@ -89,8 +89,9 @@ fn draw_panel(_w: Win, p: Panel, mut v: ui.View<Act>) {
         match p.layer {
             .Main => draw_main(p, i, mut v)
             .Full => draw_full(p, i, mut v)
-            .Settings => draw_settings(p, i, mut v)
+            .Settings => draw_settings(p, mut v)
             .Backlog => draw_backlog(p, mut v)
+            .Storage => draw_storage(p, mut v)
         }
         v.key(.Escape, CLEAR, .Back)
     }
@@ -151,6 +152,10 @@ fn draw_main(p: Panel, i: u64, mut v: ui.View<Act>) {
     draw_dock(p, found, on, mut v)
     let problem = if s.error != "" { s.error.clone() } else if s.offline { "Offline • Showing saved wallpapers" }
         else if i < p.shots.len() && p.shots[i].failed { "Preview unavailable. Refresh to retry." } else { "" }
+    draw_problem(problem, mut v)
+}
+
+fn draw_problem(problem: str, mut v: ui.View<Act>) {
     if problem != "" {
         v.col("message", ui.Box { align: .Center, pad: ui.Insets { left: 40.0, top: 80.0, right: 40.0 } }) { mut v =>
             let st = v.style(ui.Style { radius: 18.0, border_w: 1.0, border: .Some(white(0.28)), bg: .Some(night(0.72)), pad: ui.Insets.xy(15.0, 9.0) })
@@ -253,6 +258,86 @@ fn draw_backlog(p: Panel, mut v: ui.View<Act>) {
     })
 }
 
+fn storage_label(saved: Vec<Saved>) -> str {
+    let total: u64 = 0
+    for s in saved { total = total + s.size }
+    if saved.len() == 0 { return "No downloaded wallpapers." }
+    "${saved.len()} downloaded ${if saved.len() == 1 { "wallpaper" } else { "wallpapers" }}, ${size_label(total)}"
+}
+
+// Every downloaded photo, to choose which to delete.
+fn draw_storage(p: Panel, mut v: ui.View<Act>) {
+    let s = p.tray
+    let veil = v.style(ui.Style { bg: .Some(night(0.62)) })
+    v.rect("veil", ui.Box { h: .Fill, style: veil })
+    let sheet = v.style(ui.Style { radius: 29.0, border_w: 1.0, border: .Some(white(0.28)), bg: .Some(ui.Color.srgb(33, 48, 69, 0.72)) })
+    at(mut v, "sheet", 17.0, 17.0, PANEL_W - 34.0, PANEL_H - 34.0, { mut v =>
+        v.rect("card", ui.Box { h: .Fill, style: sheet })
+        at(mut v, "title", 24.0, 20.0, 300.0, 36.0, { mut v => let st = ink(mut v, 25.0, ui.FACE_SEMIBOLD, 1.0, -0.6); v.text("t", "Storage", st) })
+        at(mut v, "total", 24.0, 57.0, 400.0, 20.0, { mut v => let st = ink(mut v, 12.5, ui.FACE_REGULAR, 0.78); v.text("t", storage_label(s.saved), st) })
+        at(mut v, "done", 491.0, 20.0, 35.0, 35.0, { mut v => round(mut v, "b", "Back to settings", 35.0, .Close, true, .Back) })
+        let can = removable(p)
+        let all = can > 0 && p.marked.len() == can
+        at(mut v, "all", 24.0, 88.0, 160.0, 32.0, { mut v => pill(mut v, "b", if all { "Clear selection" } else { "Select all" }, all, can > 0 && !s.busy, .MarkAll) })
+        let count = pages(p)
+        if count > 1 {
+            at(mut v, "back", 392.0, 87.0, 32.0, 32.0, { mut v => round(mut v, "b", "Previous page", 32.0, .Older, p.page > 0, .Page { page: std.num.max(p.page, 1u64) - 1 }) })
+            v.col("page", ui.Box { w: .Fixed { pt: 494.0 }, align: .Center, pad: ui.Insets { left: 424.0, top: 95.0 } }) { mut v =>
+                let st = ink(mut v, 12.5, ui.FACE_MEDIUM, 1.0)
+                v.text("n", "${p.page + 1} of $count", st)
+            }
+            at(mut v, "next", 494.0, 87.0, 32.0, 32.0, { mut v => round(mut v, "b", "Next page", 32.0, .Newer, p.page + 1 < count, .Page { page: p.page + 1 }) })
+        }
+        let first = p.page * PAGE
+        for i in first..std.num.min(first + PAGE, s.saved.len()) {
+            let x = 27.0 + ((i - first) % 8).to_f32() * 62.7
+            let y = 135.0 + ((i - first) / 8).to_f32() * 74.0
+            draw_saved(p, i, x, y, mut v)
+        }
+        let size: u64 = 0
+        for file in s.saved { if p.marked.contains(file.path) { size = size + file.size } }
+        let n = p.marked.len()
+        at(mut v, "note", 24.0, 463.0, 270.0, 36.0, { mut v =>
+            let st = ink(mut v, 12.0, ui.FACE_REGULAR, 0.78)
+            v.text_box("t", "The wallpaper in use is kept. Removed photos can be downloaded again.", .Fill, .Hug, st)
+        })
+        v.row("remove", ui.Box { justify: .End, pad: ui.Insets { left: 300.0, top: 462.0, right: 24.0 } }) { mut v =>
+            pill(mut v, "b", if n == 0 { "Choose photos to remove" } else { "Remove $n, free ${size_label(size)}" }, n > 0, n > 0 && !s.busy, .Remove)
+        }
+    })
+    draw_problem(s.error, mut v)
+}
+
+priv fn draw_saved(p: Panel, i: u64, x: f32, y: f32, mut v: ui.View<Act>) {
+    let file = p.tray.saved[i]
+    let marked = p.marked.contains(file.path)
+    if marked {
+        let ring = v.style(ui.Style { radius: 15.0, border_w: 2.0, border: .Some(white(1.0)) })
+        at(mut v, "ring$i", x - 4.0, y - 4.0, TILE_W + 8.0, TILE_H + 8.0, { mut v => v.rect("r", ui.Box { h: .Fill, style: ring }) })
+    }
+    at(mut v, "tile$i", x, y, TILE_W, TILE_H, { mut v =>
+        let tile = v.style(ui.Style { radius: 12.0, border_w: 1.0, border: .Some(white(0.25)), hover_border: .Some(white(if file.used { 0.25 } else { 0.8 })),
+            bg: .Some(white(0.11)), opacity: if file.used { 0.5 } else { 1.0 }, clip_children: true })
+        v.stack("photo", ui.Box { h: .Fill, style: tile }) { mut v =>
+            let k = shot_index(p, file.day)
+            if k < p.shots.len() && !p.shots[k].tile.is_none() { v.image("image", ui.Size { w: TILE_W, h: TILE_H }, p.shots[k].tile) }
+            if marked {
+                let dot = v.style(ui.Style { corners: .Capsule, bg: .Some(white(1.0)) })
+                at(mut v, "mark", 37.0, 31.0, 15.0, 15.0, { mut v =>
+                    v.rect("dot", ui.Box { h: .Fill, style: dot })
+                    at(mut v, "check", 2.0, 2.0, 11.0, 11.0, { mut v => draw_icon(mut v, .Check, 11.0, ui.Color.srgb(18, 43, 56, 1.0)) })
+                })
+            }
+        }
+        if !file.used && !p.tray.busy { v.on_click(.Mark { path: file.path.clone() }) }
+        v.describe_click_label("${file.day} • ${size_label(file.size)}${if marked { " • Selected" } else if file.used { " • In use" } else { "" }}")
+    })
+    v.col("size$i", ui.Box { w: .Fixed { pt: x + TILE_W }, align: .Center, pad: ui.Insets { left: x, top: y + TILE_H + 4.0 } }) { mut v =>
+        let st = ink(mut v, 11.0, ui.FACE_MEDIUM, 0.85)
+        v.text("n", if file.used { "In use" } else { size_label(file.size) }, st)
+    }
+}
+
 priv fn rule_at(mut v: ui.View<Act>, y: f32) { at(mut v, "rule", 24.0, y, 502.0, 1.0, { mut v => rule(mut v, "line") }) }
 
 fn draw_dock(p: Panel, found: bool, on: bool, mut v: ui.View<Act>) {
@@ -312,7 +397,7 @@ fn short_path(path: str) -> str {
     "…${std.bytes.to_str(bytes[from..]) ?? ""}"
 }
 
-fn draw_settings(p: Panel, i: u64, mut v: ui.View<Act>) {
+fn draw_settings(p: Panel, mut v: ui.View<Act>) {
     let s = p.tray
     let free = !s.busy
     let veil = v.style(ui.Style { bg: .Some(night(0.62)) })
@@ -355,11 +440,12 @@ fn draw_settings(p: Panel, i: u64, mut v: ui.View<Act>) {
             v.row("keep", ui.Box { gap: 6.0 }) { mut v =>
                 for days in KEEP_DAYS { pill(mut v, "k$days", keep_label(days), days == s.keepDays, free, .Keep { days }) }
             }
-            v.space()
-            let note = ink(mut v, 12.0, ui.FACE_REGULAR, 0.78)
-            let backup = i < p.shots.len() && p.shots[i].archive
-            v.text("source", if s.error != "" { s.error.clone() } else if backup { "Backup source • Bing Wallpaper Archive on GitHub" }
-                else { "Bing • US edition   /   GitHub archive backup enabled" }, note)
+            rule(mut v, "r4")
+            v.row("storage", ui.Box { align: .Center }) { mut v =>
+                heading(mut v, "Storage", storage_label(s.saved))
+                pill(mut v, "manage", "Free up space…", false, s.saved.len() > 0, .Show { layer: .Storage })
+            }
         }
     }
+    draw_problem(s.error, mut v)
 }

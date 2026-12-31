@@ -75,6 +75,16 @@ try {
     Click 66 415
     Wait-For 'Retention saved' { (Settings).KeepDays -eq 1 }
 
+    # Remove every download except the wallpaper in use.
+    $chosen = (Settings).AppliedPath
+    if (@((Settings).Downloads).Count -lt 2) { throw 'Expected more than one download.' }
+    Click 488 480
+    Click 78 120
+    Click 458 494
+    Wait-For 'Storage cleared' { @((Settings).Downloads).Count -eq 1 }
+    $files = @(Get-ChildItem $Photos -Filter 'Luma-*.jpg')
+    if ($files.Count -ne 1 -or $files[0].FullName -ne $chosen) { throw 'Clearing storage did not keep exactly the wallpaper in use.' }
+
     # Closing the panel must end its process and leave the tray running.
     [void][Win.Api]::PostMessage($window, 0x10, 0, 0)
     Wait-For 'Panel process ended' { !(Panel) -and @(Get-Process Luma).Count -eq 1 }
