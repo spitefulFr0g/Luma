@@ -16,7 +16,7 @@ function Run-Setup([string]$File, [string]$Options = '') {
     if ($process.ExitCode -ne 0) { throw "Setup failed with code $($process.ExitCode)" }
 }
 if ((Test-Path $folder) -or (Test-Path $state) -or (Test-Path $photos) -or (Test-Path $key) -or
-    (Get-ItemPropertyValue $run Luma -ErrorAction SilentlyContinue)) { throw 'Expected a clean runner.' }
+    ((Get-ItemProperty -LiteralPath $run -ErrorAction SilentlyContinue).Luma)) { throw 'Expected a clean runner.' }
 
 Run-Setup $setup '/TASKS=desktopicon'
 $entry = Get-ItemProperty $key
@@ -47,7 +47,7 @@ Run-Setup $uninstaller
 foreach ($path in $exe,$link,$desktop,$uninstaller,$key) {
     if (Test-Path $path) { throw "Unexpected leftover $path" }
 }
-if (Get-ItemPropertyValue $run Luma -ErrorAction SilentlyContinue) { throw 'Startup entry still present.' }
+if ((Get-ItemProperty -LiteralPath $run -ErrorAction SilentlyContinue).Luma) { throw 'Startup entry still present.' }
 if (!(Test-Path "$state\settings.json") -or (Get-Content "$photos\preserved.jpg") -ne 'user file') {
     throw 'User data was not preserved.'
 }
