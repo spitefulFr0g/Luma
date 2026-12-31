@@ -14,4 +14,4 @@ dist/
 *.obj
 *.pdb
 *.res
-native/sdk/
+sdk/

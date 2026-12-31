@@ -36,9 +36,10 @@ foreach ($path in $exe,$link,$desktop,$uninstaller) {
 if ((Get-FileHash $exe).Hash -ne (Get-FileHash 'publish/Luma/Luma.exe').Hash) {
     throw 'Upgrade did not install the tested executable.'
 }
+if (@(Get-ChildItem $folder -Filter *.dll)) { throw 'Luma should install as a single program.' }
 Write-Host "Upgraded Luma 0.1.1 to $version with shortcuts and an uninstaller."
 
-New-Item -ItemType Directory -Path $state,$photos -Force | Out-Null
+New-Item -ItemType Directory -Path $state,$photos,"$state\WebView" -Force | Out-Null
 @{ Daily = $false; Folder = $photos } | ConvertTo-Json | Set-Content "$state\settings.json"
 Set-Content "$photos\preserved.jpg" 'user file'
 if (!(Test-Path $run)) { New-Item $run -Force | Out-Null }
@@ -49,6 +50,7 @@ try {
     if ($process.HasExited) { throw 'Installed application exited unexpectedly.' }
     $mutex = [Threading.Mutex]::OpenExisting('Local\Luma.Bing.Wallpapers')
     $mutex.Dispose()
+    if (Test-Path "$state\WebView") { throw 'Old browser data was not removed.' }
     Write-Host 'Installed application started in the tray.'
 } finally {
     if (!$process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit() }

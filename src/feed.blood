@@ -23,12 +23,15 @@ fn valid_date(date: str) -> bool {
     true
 }
 
-fn image_url(photo: Photo, thumb: bool, attempt: u64) -> str {
+@derive(Copy, Eq)
+enum Size { Tile, Screen, Full, Archive }
+
+fn image_url(photo: Photo, size: Size) -> str {
     if !valid_date(photo.Date) { return "" }
     if photo.BingId is .Some(id) {
-        if valid_id(id) && attempt < 2 {
-            let size = if thumb { "400x240" } else if attempt == 0 { "UHD" } else { "1920x1080" }
-            return "https://www.bing.com/th?id=${id}_$size.jpg"
+        if valid_id(id) && size != .Archive {
+            let name = match size { .Tile => "400x240", .Screen => "1920x1080", _ => "UHD" }
+            return "https://www.bing.com/th?id=${id}_$name.jpg"
         }
     }
     "https://bing.npanuhin.me/US/en/${photo.Date}.jpg"
@@ -89,13 +92,13 @@ test "Bing feed, archive fallback and safe image hosts" {
     assert photos[0].Date == "2026-12-31"
     assert photos[0].Location == "London"
     assert photos[0].Credit == "© Artist"
-    assert image_url(photos[0], false, 0).ends_with("_UHD.jpg")
-    assert image_url(photos[0], true, 0).ends_with("_400x240.jpg")
-    assert image_url(photos[0], false, 1).ends_with("_1920x1080.jpg")
-    assert image_url(photos[0], false, 2) == "https://bing.npanuhin.me/US/en/2026-12-31.jpg"
+    assert image_url(photos[0], .Full).ends_with("_UHD.jpg")
+    assert image_url(photos[0], .Tile).ends_with("_400x240.jpg")
+    assert image_url(photos[0], .Screen).ends_with("_1920x1080.jpg")
+    assert image_url(photos[0], .Archive) == "https://bing.npanuhin.me/US/en/2026-12-31.jpg"
     let backup = parse_feed(r#"[{"date":"2026-01-01"},{"date":"2026-01-02","url":"http://invalid/"},{"date":"2026-01-02"},{"date":"2026-02-30"}]"#, true)?
     assert backup.len() == 2
-    assert image_url(backup[0], true, 0) == "https://bing.npanuhin.me/US/en/2026-01-02.jpg"
+    assert image_url(backup[0], .Tile) == "https://bing.npanuhin.me/US/en/2026-01-02.jpg"
     assert !valid_jpeg("Blocked")
     assert !valid_id("OHR.fake&evil")
 }

@@ -40,6 +40,10 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "..\publish\Luma\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+; Versions before 0.2.0 kept their Windows bindings in a separate library.
+Type: files; Name: "{app}\LumaWin.dll"
+
 [Icons]
 Name: "{userprograms}\Luma"; Filename: "{app}\Luma.exe"
 Name: "{userdesktop}\Luma"; Filename: "{app}\Luma.exe"; Tasks: desktopicon

@@ -1,6 +1,6 @@
 Package {
     name: "luma"
-    version: "0.1.2"
+    version: "0.2.0"
     toolchain: "0.0.28"
     entry: "luma.main"
     src: "src"
@@ -10,11 +10,29 @@ Package {
         description: "Luma daily wallpaper"
         company: "spitefulFr0g"
     }
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true },
+        Dep { name: "image", source: .Blood },
+    ]
     ffi: Ffi {
-        symbols: ["luma_*"]
+        symbols: [
+            "@indirect", "AppendMenuW", "CloseHandle", "CoCreateInstance", "CoInitializeEx", "CoTaskMemFree", "CreateMutexW", "CreatePopupMenu", "CreateProcessW",
+            "CreateWindowExW", "DefWindowProcW", "DestroyMenu", "DestroyWindow", "DispatchMessageW",
+            "DwmSetWindowAttribute", "ExitProcess", "FindResourceW", "FindWindowW", "GetActiveWindow", "GetCursorPos",
+            "GetDpiForMonitor", "GetExitCodeProcess", "GetLastError", "GetMessageW", "GetModuleFileNameW",
+            "GetModuleHandleW", "GetMonitorInfoW", "GetPropW", "GetSystemMetrics", "GetWindowThreadProcessId",
+            "GlobalAlloc", "GlobalFree", "IsWindow", "LoadImageW", "LoadResource", "LockResource", "LookupIconIdFromDirectoryEx", "MessageBoxW",
+            "MonitorFromPoint", "PostMessageW", "RegDeleteKeyValueW", "RegGetValueW", "RegSetKeyValueW",
+            "RegisterClassExW", "RegisterWindowMessageW", "RemovePropW", "RtlMoveMemory", "SHGetFolderPathW",
+            "SendMessageW", "SetEnvironmentVariableW", "SetForegroundWindow", "SetProcessDpiAwarenessContext", "SetPropW",
+            "SetTimer", "SizeofResource", "SetWindowPos", "ShellExecuteW", "Shell_NotifyIconW", "SystemParametersInfoW",
+            "TrackPopupMenu", "TranslateMessage", "WaitForSingleObject", "WinHttpCloseHandle", "WinHttpConnect",
+            "WinHttpOpen", "WinHttpOpenRequest", "WinHttpQueryHeaders", "WinHttpReadData", "WinHttpReceiveResponse",
+            "WinHttpSendRequest", "WinHttpSetTimeouts", "lstrcpyW", "lstrcpynW", "luma_window", "memcpy_s"
+        ]
         windows: Link {
-            libs: ["LumaWin"]
-            lib_dirs: ["native"]
+            libs: ["user32", "shell32", "kernel32", "advapi32", "winhttp", "dwmapi", "shcore", "ole32"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }

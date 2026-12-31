@@ -1,12 +1,13 @@
 namespace luma
 
-fn tick(mut app: App) needs { Win, std.sys.Clock, std.sys.Fs } {
+fn tick(mut app: App) needs { Os, std.sys.Clock, std.sys.Fs } {
+    reap(mut app)
     if app.busy { return }
     let time = now()
     if time.seconds >= app.cleanup {
         app.cleanup = time.seconds + 21600
         let count = app.lib.Downloads.len()
-        prune(mut app.lib, query("current"), time.seconds)
+        prune(mut app.lib, wallpaper(), time.seconds)
         if app.lib.Downloads.len() != count { save(mut app) }
     }
     if due(app.lib, app.last, time, app.retry) { refresh(mut app, "automatic") }
@@ -38,16 +39,40 @@ fn setting(mut lib: Library, key: str, value: str) -> bool {
     false
 }
 
-fn command(mut app: App, cmd: str) needs { Win, std.sys.Fs, std.sys.Clock } {
-    if cmd == "tick" { tick(mut app); return }
-    if cmd == "menu" { menu(app); return }
-    if cmd == "close" {
-        app.ready = false
-        act("hide", "")
-        return
-    }
+fn menu(app: App) -> str needs { Os } {
+    let s = app.lib
+    let free = !app.busy
+    let many = free && s.Photos.len() > 1
+    let mode = s.Schedule.Mode
+    let m = Menu { root: Os.new_menu() }
+    m.item("", "Open Luma", "open", false, true)
+    m.item("", "Set latest wallpaper", "latest", false, free)
+    m.item("", "Previous wallpaper", "previous", false, many)
+    m.item("", "Next wallpaper", "next", false, many)
+    m.line()
+    m.item("Schedule", "Every hour", "schedule:hourly", s.Daily && mode == "hourly", free)
+    m.item("Schedule", "Every 6 hours", "schedule:six", s.Daily && mode == "six", free)
+    m.item("Schedule", "Daily at ${short_time(s.Schedule.LocalTime)}…", "custom", s.Daily && mode == "time", free)
+    m.item("Schedule", "Manual only", "schedule:manual", !s.Daily, free)
+    for days in KEEP_DAYS { m.item("Keep wallpapers", keep_label(days), "keep:$days", days == s.KeepDays, free) }
+    m.item("", "Choose download folder…", "choose", false, free)
+    m.item("", "Open download folder", "folder", false, true)
+    m.item("", "Settings", "settings", false, true)
+    m.line()
+    m.item("", "Quit Luma", "quit", false, true)
+    m.choose(app.window)
+}
+
+const KEEP_DAYS: [u64; 6] = [1, 7, 14, 30, 90, 0]
+
+fn keep_label(days: u64) -> str {
+    if days == 0 { "Forever" } else if days == 1 { "1 day" } else { "$days days" }
+}
+
+fn command(mut app: App, cmd: str) needs { Os, std.sys.Fs, std.sys.Clock } {
+    if cmd == "" { return }
+    if cmd == "quit" { app.quit = true; return }
     if cmd == "ready" {
-        app.ready = true
         update(mut app)
         if app.lib.Photos.len() == 0 && !app.busy && !app.lib.Daily { refresh(mut app, "refresh") }
         return
@@ -55,39 +80,44 @@ fn command(mut app: App, cmd: str) needs { Win, std.sys.Fs, std.sys.Clock } {
     if cmd == "open" || cmd == "settings" || cmd == "custom" {
         app.settings = cmd != "open"
         app.custom = cmd == "custom"
-        act("show", newest_thumb(app))
-        update(mut app)
+        show_panel(mut app)
         return
     }
     let parts = cmd.splitn(":", 2)
     let key = parts[0].clone()
     let value = if parts.len() == 2 { parts[1].clone() } else { "" }
-    if key == "http" { completed(mut app, std.num.parse_u64(value) ?? 0); return }
-    if is_preview(key) { request_photo(mut app, value, key); return }
     if app.busy { return }
     if key == "latest" || key == "refresh" { refresh(mut app, key); return }
-    if key == "apply" { request_photo(mut app, value, key); return }
+    if key == "apply" { apply_photo(mut app, value, key); return }
     if key == "previous" || key == "next" {
         let count = app.lib.Photos.len()
         if count == 0 { return }
-        let current = photo_index(app.lib, current_day(app.lib, query("current"))) % count
+        let current = photo_index(app.lib, current_day(app.lib, wallpaper())) % count
         let shift = if key == "previous" { 1 } else { count - 1 }
         let day = app.lib.Photos[(current + shift) % count].Date.clone()
-        request_photo(mut app, day, "apply")
-        act("send", "{\"select\":${std.json.encode(day)}}")
+        apply_photo(mut app, day, "apply")
+        update(mut app, day)
+        return
+    }
+    if key == "choose" {
+        // The folder dialog loads much of Explorer, so keep it out of the tray.
+        if app.panel != 0 { app.choose = true; show_panel(mut app); return }
+        if running(app.picker) { return }
+        if app.picker.process != 0 { let _ = Os.close(app.picker.process) }
+        app.picker = start_helper("--browse ${app.window}")
         return
     }
     app.error = ""
     if key == "browse" {
-        let folder = query("browse")
-        if folder != "" { app.lib.Folder = folder }
+        if value == "" { return }
+        app.lib.Folder = value
     } else if key == "folder" {
         std.sys.Fs.make_dir_all(app.lib.Folder) catch { std.sys.IoError { .. } => { app.error = "Could not open folder." } }
-        if app.error == "" { act("folder", app.lib.Folder) }
+        if app.error == "" { open_folder(app.lib.Folder) }
     } else if key == "startup" {
-        if !Win.action("startup", "") { app.error = "Could not change Windows startup." }
+        if !toggle_startup() { app.error = "Could not change Windows startup." }
     } else if setting(mut app.lib, key, value) {
-        if key == "keep" { prune(mut app.lib, query("current"), now().seconds) }
+        if key == "keep" { prune(mut app.lib, wallpaper(), now().seconds) }
     } else { return }
     save(mut app)
     update(mut app)
