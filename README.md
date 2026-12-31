@@ -17,7 +17,7 @@ Blood’s Windows target is experimental. The preview shares the Windows app reg
 
 ### Recommended installer
 
-1. Open a successful [Blood branch build](https://github.com/spitefulFr0g/Luma/actions?query=branch%3Ablood+is%3Asuccess). Download the **Luma-Blood-Windows** artifact while signed in to GitHub and extract it. Run **Luma-v0.2.0-Setup-x64.exe** after quitting any running copy.
+1. Open the [tested Blood build](https://github.com/spitefulFr0g/Luma/actions/runs/53009445035). Download the **Luma-Blood-Windows** artifact while signed in to GitHub and extract it. Run **Luma-v0.2.0-Setup-x64.exe** after quitting any running copy.
 2. Run Setup. It installs for your Windows account without administrator access. The default folder is `%LOCALAPPDATA%\Programs\Luma`. Setup adds a Start menu shortcut and offers an optional desktop shortcut.
 3. Choose **Open Luma and apply the daily wallpaper** on the last page or open **Luma** from Start later.
 4. Look for the gold moon in the notification area. If it’s hidden, open the **^** menu beside the clock. Left-click for the preview or right-click for quick actions.
@@ -31,7 +31,7 @@ From the same build, open **Luma-v0.2.0-win-x64.zip**, select **Extract All** an
 
 ### Requirements and verification
 
-Use 64-bit Windows 10 version 2004 or later, including Windows 11. The preview uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download), normally included with Windows 11.
+Use 64-bit Windows 10 version 2004 or later, including Windows 11. If Windows reports a missing `VCRUNTIME140.dll`, install the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). The preview uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download), normally included with Windows 11.
 
 These builds are unsigned, so SmartScreen may show an unknown publisher warning. Compare the PowerShell output with **SHA256SUMS.txt** in the build artifact.
 
