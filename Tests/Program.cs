@@ -78,6 +78,17 @@ var midnight = morning.AddHours(16);
 Check(plan.Due(midnight), "local midnight");
 plan.Checked(midnight);
 Check(!plan.Due(midnight.AddMinutes(1)) && plan.Due(midnight.AddHours(8)), "new day plus scheduled time");
+var yesterday = morning.AddDays(-1).AddHours(13);
+plan.Checked(yesterday);
+Check(plan.Due(morning.AddHours(-1)), "overnight resume before 8 AM");
+plan.Checked(morning.AddHours(-1));
+Check(!plan.Due(morning.AddMinutes(-5)) && plan.Due(morning), "keep the 8 AM check after early resume");
+Check(plan.Due(morning.AddHours(1)), "catch up on a missed same-day check");
+plan.Checked(yesterday);
+Check(plan.Due(morning.AddHours(1)), "overnight resume at 9 AM");
+plan.Checked(morning.AddHours(1));
+Check(!plan.Due(morning.AddHours(1).AddSeconds(1)) && !plan.Due(morning.AddHours(12)),
+    "late resume also satisfies scheduled run without a duplicate");
 plan.Mode = "six";
 plan.Checked(morning);
 Check(!plan.Due(morning.AddHours(5)) && plan.Due(morning.AddHours(6)), "six-hour interval");

@@ -35,7 +35,7 @@ Screenshots show the embedded panel rendered in Chromium with real Bing images a
 
 ## Schedule and storage
 
-Right-click the tray icon and open **Schedule**. Choose **Every hour**, **Every 6 hours**, **Daily at…** with a local time, or **Manual only**. The **Daily wallpaper** switch pauses and resumes automatic checks. Luma notices a new day at midnight or when it resumes from sleep. If you choose 8 AM, an earlier launch or midnight check still leaves the 8 AM check in place. If two checks are due together, Luma makes one request. Manual mode skips launch, date and scheduled updates. If an automatic request fails, Luma retries after 15 minutes.
+Right-click the tray icon and open **Schedule**. Choose **Every hour**, **Every 6 hours**, **Daily at…** with a local time, or **Manual only**. The **Daily wallpaper** switch pauses and resumes automatic checks. Luma notices a new day at midnight or when it resumes from sleep. If you choose 8 AM, an earlier launch or midnight check still leaves the 8 AM check in place. If you wake up your PC at 9 AM instead, Luma checks immediately and counts it as the missed 8 AM run. If two checks are due together, Luma makes one request. Manual mode skips launch, date and scheduled updates. If an automatic request fails, Luma retries after 15 minutes.
 
 **Choose download folder…** changes where future wallpapers are saved. The default is **Pictures → Luma**. Existing downloads stay in the previous folder. **Keep wallpapers** offers 1, 7, 14, 30 or 90 days, or forever. The default is 30 days from download. Shortening retention can immediately remove expired downloads. Cleanup runs only in the selected folder and skips the current wallpaper, changed files and files outside Luma’s download records.
 
