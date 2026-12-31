@@ -2,7 +2,7 @@ namespace luma
 
 // Finding, checking and starting a newer version of Luma.
 // Installer/Build.ps1 checks that this matches package.blood.
-const VERSION: str = "0.3.0"
+const VERSION: str = "0.2.1"
 const RELEASES: str = "https://github.com/spitefulFr0g/Luma/releases"
 
 struct Release { version: str = "", digest: str = "" }

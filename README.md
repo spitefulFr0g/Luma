@@ -1,9 +1,9 @@
 <p align="center"><img src="artwork/luma.png" width="98" alt="Luma's smiling crescent moon and gold star"></p>
 <h1 align="center">Luma</h1>
 <p align="center">A Windows tray app that sets Bing’s daily photo as your wallpaper.</p>
-<p align="center"><a href="https://github.com/spitefulFr0g/Luma/releases/download/v0.3.0/Luma-v0.3.0-Setup-x64.exe"><strong>Install Luma v0.3.0 for Windows x64</strong></a> · <a href="https://github.com/spitefulFr0g/Luma/releases/tag/v0.3.0">Release notes and checksums</a></p>
+<p align="center"><a href="https://github.com/spitefulFr0g/Luma/releases/download/v0.2.1/Luma-v0.2.1-Setup-x64.exe"><strong>Install Luma v0.2.1 for Windows x64</strong></a> · <a href="https://github.com/spitefulFr0g/Luma/releases/tag/v0.2.1">Release notes and checksums</a></p>
 
-## Luma v0.3.0
+## Luma v0.2.1
 
 - **Every wallpaper since 2010.** The calendar button opens the whole US archive, more than 6,000 photos, one month at a time.
 - **Updates from inside Luma.** A button appears when a new version is out and goes away once it is installed.
@@ -22,7 +22,7 @@ Blood’s Windows target is experimental. This release shares the Windows app re
 
 ### Recommended installer
 
-1. Download [Luma-v0.3.0-Setup-x64.exe](https://github.com/spitefulFr0g/Luma/releases/download/v0.3.0/Luma-v0.3.0-Setup-x64.exe). If Luma is running, right-click the moon in the tray and choose **Quit Luma**.
+1. Download [Luma-v0.2.1-Setup-x64.exe](https://github.com/spitefulFr0g/Luma/releases/download/v0.2.1/Luma-v0.2.1-Setup-x64.exe). If Luma is running, right-click the moon in the tray and choose **Quit Luma**.
 2. Run Setup. It installs for your Windows account without administrator access. The default folder is `%LOCALAPPDATA%\Programs\Luma`. Setup adds a Start menu shortcut and offers an optional desktop shortcut.
 3. Choose **Open Luma and apply the daily wallpaper** on the last page or open **Luma** from Start later.
 4. Look for the gold moon in the notification area. If it’s hidden, open the **^** menu beside the clock. Left-click for the preview or right-click for quick actions.
@@ -32,17 +32,17 @@ Blood’s Windows target is experimental. This release shares the Windows app re
 
 ### Portable ZIP
 
-Download [Luma-v0.3.0-win-x64.zip](https://github.com/spitefulFr0g/Luma/releases/download/v0.3.0/Luma-v0.3.0-win-x64.zip), select **Extract All** and run **Luma.exe**. This option skips installation and Windows app registration.
+Download [Luma-v0.2.1-win-x64.zip](https://github.com/spitefulFr0g/Luma/releases/download/v0.2.1/Luma-v0.2.1-win-x64.zip), select **Extract All** and run **Luma.exe**. This option skips installation and Windows app registration.
 
 ### Requirements and verification
 
 Use 64-bit Windows 10 version 2004 or later, including Windows 11. If Windows reports a missing `VCRUNTIME140.dll`, install the [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
-These builds are unsigned, so SmartScreen may show an unknown publisher warning. Run the command for your download and compare the hash with [SHA256SUMS.txt](https://github.com/spitefulFr0g/Luma/releases/download/v0.3.0/SHA256SUMS.txt).
+These builds are unsigned, so SmartScreen may show an unknown publisher warning. Run the command for your download and compare the hash with [SHA256SUMS.txt](https://github.com/spitefulFr0g/Luma/releases/download/v0.2.1/SHA256SUMS.txt).
 
 ```powershell
-Get-FileHash .\Luma-v0.3.0-Setup-x64.exe -Algorithm SHA256
-Get-FileHash .\Luma-v0.3.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\Luma-v0.2.1-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\Luma-v0.2.1-win-x64.zip -Algorithm SHA256
 ```
 
 ## Browse and switch
