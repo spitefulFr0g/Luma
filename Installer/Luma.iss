@@ -52,6 +52,42 @@ Name: "{userdesktop}\Luma"; Filename: "{app}\Luma.exe"; Tasks: desktopicon
 Filename: "{app}\Luma.exe"; Description: "Open Luma and apply the daily wallpaper"; Flags: postinstall nowait skipifsilent
 
 [Code]
+// Versions before 0.2.0 on .NET installed a whole runtime. Remove only its known
+// files, and only from a folder that holds that version.
+procedure RemoveDotNet;
+var
+  App: String;
+  Names: TArrayOfString;
+  I: Integer;
+begin
+  App := ExpandConstant('{app}\');
+  if not FileExists(App + 'Luma.deps.json') then Exit;
+  Names := ['Accessibility.dll', 'clr*.dll', 'coreclr.dll', 'createdump.exe',
+    'hostfxr.dll', 'hostpolicy.dll', 'Luma.Core.dll', 'Luma.dll',
+    'Luma.runtimeconfig.json', 'Microsoft.*.dll', 'Microsoft.Web.WebView2.*.xml',
+    'mscor*.dll', 'msquic.dll', 'netstandard.dll', 'System*.dll',
+    'WebView2Loader.dll', 'WindowsBase.dll'];
+  for I := 0 to GetArrayLength(Names) - 1 do
+    DelTree(App + Names[I], False, True, False);
+  Names := ['cs', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'pl', 'pt-BR', 'ru', 'tr',
+    'zh-Hans', 'zh-Hant'];
+  for I := 0 to GetArrayLength(Names) - 1 do
+  begin
+    DelTree(App + Names[I] + '\*.resources.dll', False, True, False);
+    RemoveDir(App + Names[I]);
+  end;
+  DeleteFile(App + 'runtimes\win-x64\native\WebView2Loader.dll');
+  RemoveDir(App + 'runtimes\win-x64\native');
+  RemoveDir(App + 'runtimes\win-x64');
+  RemoveDir(App + 'runtimes');
+  DeleteFile(App + 'Luma.deps.json');
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then RemoveDotNet;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Command: String;

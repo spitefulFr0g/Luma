@@ -36,7 +36,8 @@ foreach ($path in $exe,$link,$desktop,$uninstaller) {
 if ((Get-FileHash $exe).Hash -ne (Get-FileHash 'publish/Luma/Luma.exe').Hash) {
     throw 'Upgrade did not install the tested executable.'
 }
-if (@(Get-ChildItem $folder -Filter *.dll)) { throw 'Luma should install as a single program.' }
+$extra = @(Get-ChildItem $folder | Where-Object { $_.Name -ne 'Luma.exe' -and $_.Name -notlike 'unins*' })
+if ($extra) { throw "Luma should install as a single program. Found $($extra.Name -join ', ')" }
 Write-Host "Upgraded Luma 0.1.1 to $version with shortcuts and an uninstaller."
 
 New-Item -ItemType Directory -Path $state,$photos,"$state\WebView" -Force | Out-Null
