@@ -4,6 +4,7 @@ Set-Location "$PSScriptRoot\.."
 $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (!(Test-Path $compiler)) { $compiler = (Get-Command ISCC.exe).Source }
 $version = (Select-String 'version: "([^"]+)"' package.blood).Matches[0].Groups[1].Value
+if (!(Select-String "VERSION: str = `"$version`"" src/release.blood -SimpleMatch)) { throw 'Set the same version in src/release.blood.' }
 
 function Download-Checked($url, $file, $sha) {
     if (!(Test-Path $file)) { Invoke-WebRequest $url -OutFile $file }

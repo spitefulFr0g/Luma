@@ -1,7 +1,7 @@
 namespace luma
 
 @derive(Copy, Eq)
-enum Icon { Refresh, Close, Gear, Older, Newer, Check, Screen, Place, Expand, Folder }
+enum Icon { Refresh, Close, Gear, Older, Newer, Check, Screen, Place, Expand, Folder, Calendar, Saved }
 
 priv fn pt(x: f32, y: f32, k: f32) -> ui.canvas.Pt { ui.canvas.Pt { x: x * k, y: y * k } }
 
@@ -14,7 +14,7 @@ priv fn path(mut c: ui.canvas.Ctx, points: [(f32, f32)], k: f32, st: ui.canvas.S
 // Line icons on a 24 by 24 grid.
 fn draw_icon(mut v: ui.View<Act>, icon: Icon, size: f32, color: ui.Color) {
     let k = size / 24.0
-    let st = ui.canvas.StrokeStyle { width: (if icon == .Check && size < 15.0 { 3.0 } else { 1.8 }) * k, ink: color, caps: ui.CAP_ROUND }
+    let st = ui.canvas.StrokeStyle { width: (if (icon == .Check || icon == .Saved) && size < 15.0 { 3.0 } else { 1.8 }) * k, ink: color, caps: ui.CAP_ROUND }
     v.canvas_static("icon", ui.Size { w: size, h: size }) { mut c =>
         match icon {
             .Refresh => {
@@ -58,6 +58,16 @@ fn draw_icon(mut v: ui.View<Act>, icon: Icon, size: f32, color: ui.Color) {
                 path(mut c, [(15.0, 4.0), (20.0, 4.0), (20.0, 9.0)], k, st)
                 path(mut c, [(20.0, 15.0), (20.0, 20.0), (15.0, 20.0)], k, st)
                 path(mut c, [(9.0, 20.0), (4.0, 20.0), (4.0, 15.0)], k, st)
+            }
+            .Saved => {
+                path(mut c, [(12.0, 4.0), (12.0, 19.0)], k, st)
+                path(mut c, [(5.0, 13.0), (12.0, 20.0), (19.0, 13.0)], k, st)
+            }
+            .Calendar => {
+                path(mut c, [(4.0, 5.5), (20.0, 5.5), (20.0, 20.0), (4.0, 20.0), (4.0, 5.5)], k, st)
+                path(mut c, [(4.0, 10.0), (20.0, 10.0)], k, st)
+                path(mut c, [(8.5, 3.0), (8.5, 7.0)], k, st)
+                path(mut c, [(15.5, 3.0), (15.5, 7.0)], k, st)
             }
             .Folder => path(mut c, [(2.0, 18.5), (2.0, 5.5), (3.5, 4.0), (9.0, 4.0), (12.0, 7.0), (20.5, 7.0), (22.0, 8.5),
                 (22.0, 18.5), (20.5, 20.0), (3.5, 20.0), (2.0, 18.5)], k, st)

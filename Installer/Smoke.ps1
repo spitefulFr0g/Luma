@@ -57,6 +57,17 @@ try {
     $chosen = (Settings).AppliedPath
     if ((Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper -ne $chosen) { throw 'The chosen photo is not on the desktop.' }
 
+    # Open the backlog, go to December 2012 and set its last photo.
+    $first = (Panel).MainWindowTitle
+    Click 406 42
+    Click 180 98
+    Wait-For 'A month of older photos loaded' { @(Get-ChildItem "$State\Thumbnails\2012-12-*.jpg" -ErrorAction SilentlyContinue).Count -ge 31 } 60
+    Click 72 224
+    Wait-For 'Older photo previewed' { $t = (Panel).MainWindowTitle; $t -like 'Luma - *' -and $t -ne $first } 45
+    Click 466 498
+    Wait-For 'Older photo applied' { (Settings).AppliedPath -like '*Luma-2012-12-31*' } 60
+    if ((Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper -ne (Settings).AppliedPath) { throw 'The older photo is not on the desktop.' }
+
     # Change settings in the panel.
     Click 498 42
     Click 80 157

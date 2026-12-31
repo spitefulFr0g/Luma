@@ -2,12 +2,18 @@ namespace luma
 
 fn tick(mut app: App) needs { Os, std.sys.Clock, std.sys.Fs } {
     reap(mut app)
-    if app.busy { return }
     let time = now()
+    if time.seconds >= app.check {
+        app.check = time.seconds + 43200
+        app.jobs.push(.Check)
+    }
+    if app.busy { return }
     if time.seconds >= app.cleanup {
         app.cleanup = time.seconds + 21600
         let count = app.lib.Downloads.len()
         prune(mut app.lib, wallpaper(), time.seconds)
+        sweep_thumbs(app.thumbs, app.lib)
+        std.sys.Fs.remove_tree(app.updates) catch { std.sys.IoError { .. } => {} }
         if app.lib.Downloads.len() != count { save(mut app) }
     }
     if due(app.lib, app.last, time, app.retry) { refresh(mut app, "automatic") }
@@ -58,6 +64,7 @@ fn menu(app: App) -> str needs { Os } {
     m.item("", "Choose download folder…", "choose", false, free)
     m.item("", "Open download folder", "folder", false, true)
     m.item("", "Settings", "settings", false, true)
+    if app.release.version != "" { m.item("", "Update to ${app.release.version}", "update", false, free) }
     m.line()
     m.item("", "Quit Luma", "quit", false, true)
     m.choose(app.window)
@@ -88,14 +95,20 @@ fn command(mut app: App, cmd: str) needs { Os, std.sys.Fs, std.sys.Clock } {
     let value = if parts.len() == 2 { parts[1].clone() } else { "" }
     if app.busy { return }
     if key == "latest" || key == "refresh" { refresh(mut app, key); return }
-    if key == "apply" { apply_photo(mut app, value, key); return }
+    if key == "apply" {
+        let photo = std.json.decode<Photo>(value) catch { std.json.Bad { .. } => return }
+        if valid_date(photo.Date) { apply_photo(mut app, photo, key) }
+        return
+    }
+    if key == "update" { start_update(mut app); return }
     if key == "previous" || key == "next" {
         let count = app.lib.Photos.len()
         if count == 0 { return }
         let current = photo_index(app.lib, current_day(app.lib, wallpaper())) % count
         let shift = if key == "previous" { 1 } else { count - 1 }
-        let day = app.lib.Photos[(current + shift) % count].Date.clone()
-        apply_photo(mut app, day, "apply")
+        let photo = app.lib.Photos[(current + shift) % count].clone()
+        let day = photo.Date.clone()
+        apply_photo(mut app, photo, "apply")
         update(mut app, day)
         return
     }

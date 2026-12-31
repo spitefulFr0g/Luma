@@ -57,6 +57,7 @@ try {
     if (!$process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit() }
 }
 & "$PSScriptRoot/Smoke.ps1" -Exe $exe -State $state -Photos $photos
+& "$PSScriptRoot/Update.ps1" -Exe $exe -Setup $setup -Key $key -Version $version
 Run-Setup $setup '/TASKS=desktopicon'
 Run-Setup $uninstaller
 foreach ($path in $exe,$link,$desktop,$uninstaller,$key) {
