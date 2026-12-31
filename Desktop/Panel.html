@@ -237,6 +237,7 @@ function step(by){
   select(a[(a.findIndex(p=>p.date===selected)+by+a.length)%a.length].date);
 }
 function settings(show){
+  reveal(); // Hidden controls cannot take focus.
   $('settings').hidden=!show;
   $('view').inert=show;
   if(show){$('full').hidden=true;$('done').focus();}

@@ -107,6 +107,7 @@ void showError(const wchar_t* s) { trace(utf8(s)); MessageBox(window,s,L"Luma",M
 void webError() {
     loading = false;
     visible = false;
+    placeholder.reset();
     ShowWindow(window,SW_HIDE);
     showError(L"Could not open the preview. Install or repair Microsoft Edge WebView2 Runtime.");
 }
@@ -145,6 +146,8 @@ void createWebView() {
     auto ready = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
         [](HRESULT hr, ICoreWebView2Controller* view) -> HRESULT {
             loading = false;
+            // Closed while loading, so do not leave WebView2 running unseen.
+            if (!visible) { if (view) view->Close(); return S_OK; }
             if (FAILED(hr) || !view) { webError(); return S_OK; }
             controller = view;
             trace("WebView controller initialized");
