@@ -134,6 +134,15 @@ void createWebView() {
                     }
                     return S_OK;
                 }).Get(), &token);
+            web->add_DocumentTitleChanged(Callback<ICoreWebView2DocumentTitleChangedEventHandler>(
+                [](ICoreWebView2* view, IUnknown*) -> HRESULT {
+                    PWSTR title = nullptr;
+                    if (SUCCEEDED(view->get_DocumentTitle(&title))) {
+                        SetWindowText(window,title);
+                        CoTaskMemFree(title);
+                    }
+                    return S_OK;
+                }).Get(), &token);
             web->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>(
                 [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* a) -> HRESULT {
                     return a->put_Handled(TRUE);

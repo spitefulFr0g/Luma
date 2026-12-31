@@ -3,6 +3,11 @@ on:
   push:
     branches: [blood]
   workflow_dispatch:
+    inputs:
+      draft:
+        description: Create an unpublished Blood preview after verification
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -34,3 +39,22 @@ jobs:
           path: dist/*
           if-no-files-found: error
           compression-level: 0
+
+  preview:
+    needs: windows
+    if: inputs.draft && github.ref == 'refs/heads/blood'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: Luma-Blood-Windows
+          path: dist
+      - name: Stage tested packages without publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS.txt
+          gh release create "blood-$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "Luma Blood preview" --notes "Windows x64 build from the Blood branch." *.exe *.zip SHA256SUMS.txt

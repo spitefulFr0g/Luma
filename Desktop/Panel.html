@@ -200,6 +200,7 @@ function render(){
   const date=new Date(selected+'T12:00:00');
   $('date').textContent=(selected===s.today?'Today  ·  ':'')+date.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})+(archive?'  ·  Archive':'');
   $('title').textContent=p.title || 'Bing daily wallpaper';
+  if(photos[selected]) document.title='Luma - '+$('title').textContent;
   $('title').style.fontSize=p.title.length>32?'27rem':'33rem';
   $('location').textContent=p.location;
   $('credit').textContent=p.credit;
