@@ -152,14 +152,18 @@ fn draw_main(p: Panel, i: u64, mut v: ui.View<Act>) {
     draw_dock(p, found, on, mut v)
     let problem = if s.error != "" { s.error.clone() } else if s.offline { "Offline • Showing saved wallpapers" }
         else if i < p.shots.len() && p.shots[i].failed { "Preview unavailable. Refresh to retry." } else { "" }
-    draw_problem(problem, mut v)
+    draw_problem(problem, false, mut v)
 }
 
-fn draw_problem(problem: str, mut v: ui.View<Act>) {
+// Over the photo, or in the free space beside a sheet's title.
+fn draw_problem(problem: str, sheet: bool, mut v: ui.View<Act>) {
     if problem != "" {
-        v.col("message", ui.Box { align: .Center, pad: ui.Insets { left: 40.0, top: 80.0, right: 40.0 } }) { mut v =>
+        v.col("message", ui.Box { align: .Center, pad: if sheet { ui.Insets { left: 165.0, top: 30.0, right: 86.0 } } else { ui.Insets { left: 40.0, top: 80.0, right: 40.0 } } }) { mut v =>
             let st = v.style(ui.Style { radius: 18.0, border_w: 1.0, border: .Some(white(0.28)), bg: .Some(night(0.72)), pad: ui.Insets.xy(15.0, 9.0) })
-            v.row("box", ui.Box { w: .Hug, style: st }) { mut v => let t = ink(mut v, 13.0, ui.FACE_REGULAR, 1.0); v.text("text", problem, t) }
+            v.row("box", ui.Box { w: if sheet { .Fill } else { .Hug }, style: st }) { mut v =>
+                let t = ink(mut v, if sheet { 12.0 } else { 13.0 }, ui.FACE_REGULAR, 1.0)
+                if sheet { v.text_box("text", problem, .Fill, .Hug, t) } else { v.text("text", problem, t) }
+            }
             v.describe_live_polite()
         }
     }
@@ -305,7 +309,7 @@ fn draw_storage(p: Panel, mut v: ui.View<Act>) {
             pill(mut v, "b", if n == 0 { "Choose photos to remove" } else { "Remove $n, free ${size_label(size)}" }, n > 0, n > 0 && !s.busy, .Remove)
         }
     })
-    draw_problem(s.error, mut v)
+    draw_problem(s.error, true, mut v)
 }
 
 priv fn draw_saved(p: Panel, i: u64, x: f32, y: f32, mut v: ui.View<Act>) {
@@ -447,5 +451,5 @@ fn draw_settings(p: Panel, mut v: ui.View<Act>) {
             }
         }
     }
-    draw_problem(s.error, mut v)
+    draw_problem(s.error, true, mut v)
 }

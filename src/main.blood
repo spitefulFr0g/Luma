@@ -198,13 +198,18 @@ struct Saved { day: str, path: str, size: u64 = 0, used: bool = false }
 
 fn saved(lib: Library, active: str) -> Vec<Saved> needs { std.sys.Fs } {
     let out: Vec<Saved> = Vec.new()
-    for file in lib.Downloads {
-        if !in_folder(file, lib.Folder) { continue }
+    let seen: Vec<str> = Vec.new()
+    let i = lib.Downloads.len()
+    while i > 0 {
+        i = i - 1
+        let file = lib.Downloads[i].clone()
+        // Older settings can list a file twice.
+        if !in_folder(file, lib.Folder) || seen.contains(file.Path) { continue }
+        seen.push(file.Path.clone())
         let stat = std.sys.Fs.stat(file.Path) catch { std.sys.IoError { .. } => continue }
         out.push(Saved { day: file.Date.clone(), path: file.Path.clone(), size: stat.len,
             used: file.Path == active || lib.AppliedPath == .Some(file.Path.clone()) })
     }
-    out.reverse()
     out
 }
 

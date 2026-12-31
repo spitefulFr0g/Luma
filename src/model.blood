@@ -119,6 +119,10 @@ fn store(mut lib: Library, day: str, data: [u8], archive: bool, stamp: std.time.
         return ""
     } }
     std.sys.Fs.close(move fd)?
+    // A record of the same name belongs to a file that was deleted by hand.
+    for i in 0..lib.Downloads.len() {
+        if lib.Downloads[i].Path == path { let _ = lib.Downloads.remove(i) catch { std.NotFound {} => break }; break }
+    }
     lib.Downloads.push(Download { Path: path.clone(), Date: day.clone(), Digest: digest(data),
         Archive: archive, SavedAt: std.time.format_rfc3339(stamp) })
     path
@@ -153,8 +157,11 @@ fn remove_saved(mut lib: Library, paths: Vec<str>, active: str) -> u64 needs { s
         i = i - 1
         let file = lib.Downloads[i].clone()
         if !paths.contains(file.Path) || !in_folder(file, lib.Folder) { continue }
-        if file.Path == active || lib.AppliedPath == .Some(file.Path.clone()) || !intact(file) { left = left + 1; continue }
-        std.sys.Fs.remove(file.Path) catch { std.sys.IoError { .. } => { left = left + 1; continue } }
+        // A file that is already gone only leaves its record to drop.
+        if std.sys.Fs.exists(file.Path) ?? true {
+            if file.Path == active || lib.AppliedPath == .Some(file.Path.clone()) || !intact(file) { left = left + 1; continue }
+            std.sys.Fs.remove(file.Path) catch { std.sys.IoError { .. } => { left = left + 1; continue } }
+        }
         let _ = lib.Downloads.remove(i) catch { std.NotFound {} => continue }
     }
     left
@@ -184,6 +191,15 @@ test "only chosen, unchanged downloads that are not in use are removed" {
         assert !std.sys.Fs.exists(chosen)?
         assert std.sys.Fs.exists(other)? && std.sys.Fs.exists(edited)? && std.sys.Fs.exists(active)? && std.sys.Fs.exists(personal)?
         assert lib.Downloads.len() == 3
+        // Deleted by hand, downloaded again, then removed here.
+        std.sys.Fs.remove(other)?
+        assert store(mut lib, "2023-11-12", jpg, false, t)? == other
+        assert lib.Downloads.len() == 3
+        let stale = lib.Downloads[2].clone()
+        lib.Downloads.push(stale)
+        assert saved(lib, active).len() == 3
+        assert remove_saved(mut lib, [other.clone()], active) == 0
+        assert lib.Downloads.len() == 2
     }
     assert size_label(0) == "0.0 MB"
     assert size_label(3565159) == "3.4 MB"
