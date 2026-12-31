@@ -72,9 +72,16 @@ fn digest(data: [u8]) -> str {
     std.enc.hex_str_in(std.crypto.sha256(data), .Upper)
 }
 
+fn album_path(folder: str, name: str) -> str {
+    if (folder.find("\\") ?? folder.len()) < folder.len() {
+        return std.path.join_in(.Windows, folder, name)
+    }
+    std.path.join(folder, name)
+}
+
 fn in_folder(file: Download, folder: str) -> bool {
     if !valid_date(file.Date) { return false }
-    let stem = std.path.join(folder, "Luma-${file.Date}")
+    let stem = album_path(folder, "Luma-${file.Date}")
     if file.Path == "$stem.jpg" { return true }
     let suffix = file.Path.strip_prefix("$stem-") ?? ""
     let id = suffix.strip_suffix(".jpg") ?? ""
@@ -86,9 +93,9 @@ fn in_folder(file: Download, folder: str) -> bool {
 }
 
 fn intact(file: Download) -> bool needs { std.sys.Fs } {
-    let stat = std.sys.Fs.stat(file.Path) catch { _ => return false }
+    let stat = std.sys.Fs.stat(file.Path) catch { std.sys.IoError { .. } => return false }
     if stat.len > 25165824 { return false }
-    let data = std.sys.Fs.read(file.Path) catch { _ => return false }
+    let data = std.sys.Fs.read(file.Path) catch { std.sys.IoError { .. } => return false }
     digest(data) == file.Digest
 }
 
@@ -103,10 +110,10 @@ fn store(mut lib: Library, day: str, data: [u8], archive: bool, stamp: std.time.
     needs { std.sys.Fs } fails { std.sys.IoError } {
     if !valid_date(day) || !valid_jpeg(data) { return "" }
     std.sys.Fs.make_dir_all(lib.Folder)?
-    let path = std.path.join(lib.Folder, "Luma-$day.jpg")
-    if std.sys.Fs.exists(path)? { path = std.path.join(lib.Folder, "Luma-$day-${stamp.ns}.jpg") }
+    let path = album_path(lib.Folder, "Luma-$day.jpg")
+    if std.sys.Fs.exists(path)? { path = album_path(lib.Folder, "Luma-$day-${stamp.ns}.jpg") }
     let fd = std.sys.Fs.open(path, .CreateNew)?
-    std.sys.Fs.write_all(fd, data) catch { _ => {
+    std.sys.Fs.write_all(fd, data) catch { std.sys.IoError { .. } => {
         std.sys.Fs.close(move fd)?
         std.sys.Fs.remove(path)?
         return ""
@@ -127,13 +134,13 @@ fn prune(mut lib: Library, active: str, seconds: i64) needs { std.sys.Fs } {
         let file = lib.Downloads[i].clone()
         if !in_folder(file, lib.Folder) || file.Path == active { continue }
         if lib.AppliedPath is .Some(path) { if path == file.Path { continue } }
-        let stamp = std.time.parse_rfc3339(file.SavedAt) catch { _ => continue }
+        let stamp = std.time.parse_rfc3339(file.SavedAt) catch { std.Malformed { .. } => continue }
         if stamp.ns / 1000000000 > cutoff { continue }
         if std.sys.Fs.exists(file.Path) ?? true {
             if !intact(file) { continue }
-            std.sys.Fs.remove(file.Path) catch { _ => continue }
+            std.sys.Fs.remove(file.Path) catch { std.sys.IoError { .. } => continue }
         }
-        let _ = lib.Downloads.remove(i) catch { _ => continue }
+        let _ = lib.Downloads.remove(i) catch { std.NotFound {} => continue }
     }
 }
 
@@ -160,5 +167,36 @@ test "retention protects active, edited and unrelated files" {
         assert std.sys.Fs.exists(current)?
         assert std.sys.Fs.read_text(edited)? == "modified"
         assert std.sys.Fs.read_text(other)? == "personal"
+    }
+}
+
+test "legacy settings keep download history, path, date and schedule" {
+    let text = r#"{"Folder":"C:\\Wallpapers","Daily":true,"KeepDays":14,"Schedule":{"Mode":"time","LocalTime":"07:30:00"},"LastDaily":"2026-11-09","AppliedPath":"C:\\Wallpapers\\Luma-2026-11-09.jpg","Downloads":[{"Path":"C:\\Wallpapers\\Luma-2026-11-09.jpg","Date":"2026-11-09","Digest":"D41D8","SavedAt":"2026-11-09T12:23:45.1234567+00:00","Archive":true}],"Photos":[{"Date":"2026-11-09","Credit":"© Photographer","Title":"Mountains","Location":"France","BingId":null,"ArchiveUrl":"ignored"}],"ShouldApply":false}"#
+    let old = std.json.decode<Library>(text)?
+    let copy = std.json.decode<Library>(std.json.encode(old))?
+    assert copy.Folder == r#"C:\Wallpapers"#
+    assert copy.Downloads[0].Archive
+    assert in_folder(copy.Downloads[0], copy.Folder)
+    assert copy.Photos[0].BingId is .None
+    assert !should_apply(copy)
+    assert schedule_label(copy) == "Daily at 07:30"
+    assert valid_date(copy.Photos[0].Date)
+    let _ = std.time.parse_rfc3339(copy.Downloads[0].SavedAt)?
+}
+
+test "keep forever and do not prune a different folder" {
+    provide { std.sys.MemFs } {
+        let lib = Library { Folder: "images", KeepDays: 0 }
+        let jpg = Vec.filled<u8>(512, 255)
+        jpg[1] = 216
+        jpg[511] = 217
+        let t = std.time.Timestamp { ns: 1700000000000000000 }
+        let path = store(mut lib, "2023-11-14", jpg, true, t)?
+        prune(mut lib, "", 1800000000)
+        assert std.sys.Fs.exists(path)?
+        lib.Folder = "elsewhere"
+        lib.KeepDays = 1
+        prune(mut lib, "", 1800000000)
+        assert std.sys.Fs.exists(path)?
     }
 }

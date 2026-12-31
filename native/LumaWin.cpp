@@ -47,6 +47,13 @@ wstring lastGroup;
 vector<string> commands;
 constexpr auto runKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
+// Emit only operation names and lengths, never wallpaper data or local paths.
+void trace(const string& text) {
+    if (!GetEnvironmentVariableW(L"LUMA_TRACE",nullptr,0)) return;
+    auto line = text+"\r\n";
+    DWORD n = 0;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE),line.data(),DWORD(line.size()),&n,nullptr);
+}
 wstring wide(TEXT_ARG(s)) {
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, int(sLen), nullptr, 0);
     wstring w(n, 0);
@@ -95,7 +102,7 @@ wstring browse() {
     CoTaskMemFree(s);
     return result;
 }
-void showError(const wchar_t* s) { MessageBox(window,s,L"Luma",MB_OK|MB_ICONERROR); }
+void showError(const wchar_t* s) { trace(utf8(s)); MessageBox(window,s,L"Luma",MB_OK|MB_ICONERROR); }
 void webError() {
     loading = false;
     visible = false;
@@ -115,6 +122,7 @@ void createWebView() {
             loading = false;
             if (FAILED(hr) || !view) { webError(); return S_OK; }
             controller = view;
+            trace("WebView controller initialized");
             if (FAILED(view->get_CoreWebView2(&web))) { webError(); return S_OK; }
             ComPtr<ICoreWebView2Settings> settings;
             web->get_Settings(&settings);
@@ -147,13 +155,19 @@ void createWebView() {
                 [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* a) -> HRESULT {
                     return a->put_Handled(TRUE);
                 }).Get(), &token);
+            // NavigateToString is the only permitted top-level navigation. WebView2
+            // may describe its initial document as a data URI or as about:blank.
             web->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
-                [](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a) -> HRESULT {
-                    PWSTR uri = nullptr;
-                    if (SUCCEEDED(a->get_Uri(&uri))) {
-                        if (wcscmp(uri,L"about:blank")) a->put_Cancel(TRUE);
-                        CoTaskMemFree(uri);
-                    }
+                [first = true](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* a) mutable -> HRESULT {
+                    if (!first) return a->put_Cancel(TRUE);
+                    first = false;
+                    return S_OK;
+                }).Get(), &token);
+            web->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>(
+                [](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* a) -> HRESULT {
+                    BOOL ok = FALSE;
+                    a->get_IsSuccess(&ok);
+                    trace(ok ? "Panel navigation complete" : "Panel navigation failed");
                     return S_OK;
                 }).Get(), &token);
             resize();
@@ -301,6 +315,9 @@ API size_t luma_next(char* out, size_t cap) {
     }
     current = std::move(events.front());
     events.pop_front();
+    if (current.text != "tick")
+        trace(current.text.substr(0,current.text.find(':'))+" status "+to_string(current.status)+
+              " bytes "+to_string(current.bytes.size()));
     return copyOut(current.text,out,cap);
 }
 
@@ -322,6 +339,7 @@ API bool luma_image(const unsigned char* data, size_t n, uint32_t width) {
     using namespace Gdiplus;
     ComPtr<IStream> input;
     input.Attach(SHCreateMemStream(data,UINT(n)));
+    trace("JPEG width request "+to_string(width));
     if (!input) return false;
     Bitmap image(input.Get(),FALSE);
     UINT w = image.GetWidth(), h = image.GetHeight();
@@ -379,6 +397,7 @@ API void luma_item(TEXT_ARG(group), TEXT_ARG(title), TEXT_ARG(cmd), bool checked
 
 API bool luma_action(TEXT_ARG(key), TEXT_ARG(value)) {
     auto op = W(key), v = W(value);
+    trace(utf8(op)+" bytes "+to_string(valueLen));
     if (op == L"menu") {
         POINT pt{};
         GetCursorPos(&pt);

@@ -1,7 +1,13 @@
 <p align="center"><img src="artwork/luma.png" width="98" alt="Luma's smiling crescent moon and gold star"></p>
 <h1 align="center">Luma</h1>
 <p align="center">A Windows tray app that sets Bing’s daily photo as your wallpaper.</p>
-<p align="center"><a href="https://github.com/spitefulFr0g/Luma/releases/download/v0.1.1/Luma-v0.1.1-Setup-x64.exe"><strong>Install for Windows x64</strong></a> · <a href="https://github.com/spitefulFr0g/Luma/releases/tag/v0.1.1">Release notes and checksums</a></p>
+<p align="center"><a href="https://github.com/spitefulFr0g/Luma/actions?query=branch%3Ablood+is%3Asuccess"><strong>Windows builds from this branch</strong></a> · <a href="https://github.com/spitefulFr0g/Luma/releases/tag/v0.1.1">Previous C# release</a></p>
+
+## Blood preview
+
+This branch ports Luma to [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28). Blood owns the event loop, feed selection, settings, scheduling, retention, tray commands and preview requests. A C++ library provides Windows interfaces for WebView2, tray menus, WinHTTP, JPEG processing, the registry and wallpaper changes. The glass panel uses the existing HTML, CSS and JavaScript. The app no longer needs .NET.
+
+Blood’s Windows target is experimental. The preview shares the Windows app registration, settings and photo library with v0.1.1. Quit the old copy first. Back up `%LOCALAPPDATA%\Luma\settings.json` before trying the preview if you plan to switch back.
 
 **Luma changes your desktop on first launch.** With automatic updates enabled, it checks the US edition of Bing at launch, on each local date change and on your chosen schedule (hourly by default). When a new daily image appears, Luma downloads and applies it automatically. Pick an older photo and it stays until the next daily image arrives.
 
@@ -11,7 +17,7 @@
 
 ### Recommended installer
 
-1. Download [Luma-v0.1.1-Setup-x64.exe](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.1/Luma-v0.1.1-Setup-x64.exe). If Luma is already running, right-click the moon in the notification area and choose **Quit Luma**.
+1. Open a successful [Blood branch build](https://github.com/spitefulFr0g/Luma/actions?query=branch%3Ablood+is%3Asuccess). Download the **Luma-Blood-Windows** artifact while signed in to GitHub and extract it. Run **Luma-v0.2.0-Setup-x64.exe** after quitting any running copy.
 2. Run Setup. It installs for your Windows account without administrator access. The default folder is `%LOCALAPPDATA%\Programs\Luma`. Setup adds a Start menu shortcut and offers an optional desktop shortcut.
 3. Choose **Open Luma and apply the daily wallpaper** on the last page or open **Luma** from Start later.
 4. Look for the gold moon in the notification area. If it’s hidden, open the **^** menu beside the clock. Left-click for the preview or right-click for quick actions.
@@ -21,16 +27,16 @@
 
 ### Portable ZIP
 
-Download [Luma-v0.1.1-win-x64.zip](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.1/Luma-v0.1.1-win-x64.zip), select **Extract All**, then run **Luma.exe** from the extracted folder. Keep the files together. This option skips installation and Windows app registration.
+From the same build, open **Luma-v0.2.0-win-x64.zip**, select **Extract All** and run **Luma.exe**. Keep **LumaWin.dll** next to the executable. This option skips installation and Windows app registration.
 
 ### Requirements and verification
 
-Both downloads include .NET for 64-bit Intel and AMD PCs. Setup requires Windows 10 version 2004 or later, including Windows 11. The preview uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download), normally included with Windows 11.
+Use 64-bit Windows 10 version 2004 or later, including Windows 11. The preview uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/#download), normally included with Windows 11.
 
-These builds are unsigned, so SmartScreen may show an unknown publisher warning. In PowerShell, run the following from your download folder and compare the hash with [SHA256SUMS.txt](https://github.com/spitefulFr0g/Luma/releases/download/v0.1.1/SHA256SUMS.txt). For the portable version, substitute the ZIP filename.
+These builds are unsigned, so SmartScreen may show an unknown publisher warning. Compare the PowerShell output with **SHA256SUMS.txt** in the build artifact.
 
 ```powershell
-Get-FileHash .\Luma-v0.1.1-Setup-x64.exe -Algorithm SHA256
+Get-FileHash .\Luma-v0.2.0-Setup-x64.exe, .\Luma-v0.2.0-win-x64.zip -Algorithm SHA256
 ```
 
 ## Browse and switch
@@ -75,23 +81,21 @@ The uninstaller removes Luma’s program files, shortcuts and the sign-in entry 
 
 ## Build and test
 
-The Windows application uses C#, .NET 10, Windows Forms, WebView2 and the Windows wallpaper API. Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and run these commands in the repository root.
+Install Blood 0.0.28 and Clang 16 or later to check and test the portable logic on Linux. Run these commands from the repository root.
 
 ```sh
-dotnet build Luma.slnx -c Release
-dotnet run --project Tests -c Release
-dotnet run --project Tests -c Release -- --live
-dotnet publish Desktop/Luma.csproj -c Release -r win-x64 --self-contained true -o publish
+blood check
+blood test
 ```
 
-The optional live tests contact Bing and the archive, including a run with Bing deliberately blocked. Core tests and cross-compilation work on Linux. The tray app requires Windows.
-
-To package the installer and portable ZIP, install [Inno Setup 6.3 or newer](https://jrsoftware.org/isdl.php) on Windows. Start with a clean `publish/Luma` output directory and run the following from the repository root in PowerShell 7.
+For the Windows application, use an x64 Visual Studio developer shell with the Desktop development with C++ workload, a Windows SDK, LLVM with Clang and lld-link, PowerShell 7 and [Inno Setup 6.3+](https://jrsoftware.org/isdl.php). Start with a clean `publish/Luma` output directory.
 
 ```powershell
 ./Installer/Build.ps1
 ```
 
-The script writes Setup, the portable ZIP and SHA-256 checksums to `dist`. The [Windows release workflow](.github/workflows/release.yml) tests installation, tray startup, reinstallation, removal and preservation of user data on a disposable runner. Run the installer tests only in a clean Windows test account because they change that account’s startup and installation settings.
+The script verifies pinned downloads of the Blood compiler and Microsoft WebView2 SDK, compiles the Windows bindings, tests and builds Blood, then creates Setup, the portable ZIP and checksums in `dist`. The WebView2 Runtime is separate from the SDK.
+
+The [Windows workflow](.github/workflows/release.yml) uses a clean runner to test the installed executable, live wallpaper application, WebView preview, restart and uninstallation. These tests change the desktop and registry and require a disposable account with internet access.
 
 The icon is a still render of the [Three.js scene](artwork/index.html). Run `npm ci` in `artwork`, serve that directory with a static HTTP server and capture its transparent canvas. Append `?tray` to render the simplified face for small icon sizes. Three.js is only used to produce the artwork.

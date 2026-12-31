@@ -136,6 +136,7 @@ input{width:120rem}
 </section>
 </div>
 <script>
+window.addEventListener('error',e=>{document.title='Preview error on line '+e.lineno+': '+e.message;});
 const $ = id => document.getElementById(id);
 const send = message => window.chrome.webview.postMessage(message);
 const icon = name => '<svg aria-hidden="true"><use href="#'+name+'Icon"/></svg>';

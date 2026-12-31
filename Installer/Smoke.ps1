@@ -14,9 +14,11 @@ $config = "$State\settings.json"
     Photos = @()
     ShouldApply = $false
 } | ConvertTo-Json -Depth 5 | Set-Content $config
-$process = Start-Process $Exe -PassThru
+$env:LUMA_TRACE = '1'
+$log = Join-Path $env:RUNNER_TEMP 'Luma.log'
+$process = Start-Process $Exe -PassThru -RedirectStandardError $log
 try {
-    for ($i = 0; $i -lt 100; $i++) {
+    for ($i = 0; $i -lt 65; $i++) {
         Start-Sleep 1
         $process.Refresh()
         if ($process.HasExited) { throw "Luma exited with code $($process.ExitCode)" }
@@ -34,6 +36,7 @@ try {
     Write-Host "WebView preview rendered $($process.MainWindowTitle)."
 } finally {
     if (!$process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit() }
+    Get-Content $log | Select-Object -First 100
 }
 $process = Start-Process $Exe -ArgumentList '--tray' -PassThru
 try {

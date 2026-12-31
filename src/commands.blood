@@ -82,7 +82,7 @@ fn command(mut app: App, cmd: str) needs { Win, std.sys.Fs, std.sys.Clock } {
         let folder = query("browse")
         if folder != "" { app.lib.Folder = folder }
     } else if key == "folder" {
-        std.sys.Fs.make_dir_all(app.lib.Folder) catch { _ => { app.error = "Could not open folder." } }
+        std.sys.Fs.make_dir_all(app.lib.Folder) catch { std.sys.IoError { .. } => { app.error = "Could not open folder." } }
         if app.error == "" { act("folder", app.lib.Folder) }
     } else if key == "startup" {
         if !Win.action("startup", "") { app.error = "Could not change Windows startup." }

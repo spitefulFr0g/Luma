@@ -19,7 +19,7 @@ fn valid_id(id: str) -> bool {
 
 fn valid_date(date: str) -> bool {
     if date.len() != 10 { return false }
-    let _ = std.time.parse_date(date) catch { _ => return false }
+    let _ = std.time.parse_date(date) catch { std.Malformed { .. } => return false }
     true
 }
 

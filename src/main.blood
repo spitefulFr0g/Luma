@@ -29,7 +29,7 @@ pub fn main() {
         let lib = Library { Folder: query("pictures") }
         if std.sys.Fs.exists(path) ?? false {
             let raw = std.sys.Fs.read_text(path) ?? ""
-            lib = std.json.decode<Library>(raw) catch { _ => {
+            lib = std.json.decode<Library>(raw) catch { std.json.Bad { .. } => {
                 act("fatal", "Could not read settings.json. Your settings were left untouched.")
                 act("exit", "")
                 return
@@ -50,7 +50,7 @@ pub fn main() {
 }
 
 fn save(mut app: App) needs { std.sys.Fs } {
-    std.sys.Fs.write_atomic(app.path, std.json.encode(app.lib)) catch { _ => {
+    std.sys.Fs.write_atomic(app.path, std.json.encode(app.lib)) catch { std.sys.IoError { .. } => {
         app.error = "Could not save settings. Check your Windows profile folder."
     } }
 }
@@ -145,7 +145,7 @@ fn applied(mut app: App, path: str, kind: str) needs { Win, std.sys.Fs, std.sys.
 @derive(std.Json)
 struct Preview { date: str, thumb: bool, archive: bool, failed: bool, data: str }
 
-fn preview(day: str, thumb: bool, archive: bool, data: [u8]) needs { Win } {
+priv fn preview(day: str, thumb: bool, archive: bool, data: [u8]) needs { Win } {
     let ok = valid_jpeg(data) && Win.image(data, if thumb { 200 } else { 1440 })
     let msg = Preview { date: day.clone(), thumb, archive, failed: !ok,
         data: if ok { std.enc.base64_str(body(), .Standard) } else { "" } }
@@ -204,7 +204,7 @@ fn feed_received(mut app: App, job: Job, data: [u8]) needs { Win, std.sys.Fs, st
 fn completed(mut app: App, id: u64) needs { Win, std.sys.Fs, std.sys.Clock } {
     let index = app.jobs.len()
     for i in 0..app.jobs.len() { if app.jobs[i].id == id { index = i } }
-    let job = app.jobs.remove(index) catch { _ => return }
+    let job = app.jobs.remove(index) catch { std.NotFound {} => return }
     let data = body()
     if refresh_job(job.kind) { feed_received(mut app, job, data); return }
     let thumb = job.kind == "thumb"
