@@ -5,6 +5,7 @@ struct App {
     error: str = ""
     offline: bool = false
     path: str
+    thumbs: str = ""
     ready: bool = false
     settings: bool = false
     custom: bool = false
@@ -35,8 +36,8 @@ pub fn main() {
                 return
             } }
         }
-        let app = App { lib, path }
-        if !std.os.args().contains("--tray") { act("show", "") }
+        let app = App { lib, path, thumbs: query("thumbnails") }
+        if !std.os.args().contains("--tray") { act("show", newest_thumb(app)) }
         tick(mut app)
         let buffer = Vec.filled<u8>(8192, 0)
         loop {
@@ -145,11 +146,31 @@ fn applied(mut app: App, path: str, kind: str) needs { Win, std.sys.Fs, std.sys.
 @derive(std.Json)
 struct Preview { date: str, thumb: bool, archive: bool, failed: bool, data: str }
 
-priv fn preview(day: str, thumb: bool, archive: bool, data: [u8]) needs { Win } {
-    let ok = valid_jpeg(data) && Win.image(data, if thumb { 200 } else { 1440 })
-    let msg = Preview { date: day.clone(), thumb, archive, failed: !ok,
-        data: if ok { std.enc.base64_str(body(), .Standard) } else { "" } }
+priv fn send_preview(day: str, thumb: bool, archive: bool, data: [u8]) needs { Win } {
+    let msg = Preview { date: day.clone(), thumb, archive, failed: data.len() == 0,
+        data: std.enc.base64_str(data, .Standard) }
     act("send", std.json.encode(msg))
+}
+
+priv fn preview(app: App, day: str, thumb: bool, archive: bool, data: [u8]) needs { Win, std.sys.Fs } {
+    let ok = valid_jpeg(data) && Win.image(data, if thumb { 400 } else { 1440 })
+    let small = if ok { body() } else { Vec.new() }
+    // A saved copy cannot say it came from the archive, so always reload those.
+    if ok && (thumb || !archive) { save_thumb(app.thumbs, day, !thumb, small) }
+    send_preview(day, thumb, archive, small)
+}
+
+// Shrink a new download now, while nobody is waiting for the panel.
+priv fn prepare(app: App, day: str, archive: bool, data: [u8]) needs { Win, std.sys.Fs } {
+    if !Win.image(data, 1440) { return }
+    let large = body()
+    if !archive { save_thumb(app.thumbs, day, true, large) }
+    if Win.image(large, 400) { save_thumb(app.thumbs, day, false, body()) }
+}
+
+fn newest_thumb(app: App) -> str {
+    if app.lib.Photos.len() == 0 { return "" }
+    thumb_path(app.thumbs, app.lib.Photos[0].Date, false)
 }
 
 fn is_preview(kind: str) -> bool { kind == "thumb" || kind == "preview" }
@@ -162,6 +183,10 @@ fn request_photo(mut app: App, day: str, kind: str) needs { Win, std.sys.Fs, std
         app.error = ""
         update(mut app)
     }
+    if is_preview(kind) {
+        let saved = load_thumb(app.thumbs, day, kind == "preview")
+        if saved.len() > 0 { send_preview(day, kind == "thumb", false, saved); return }
+    }
     let path = existing(app.lib, day)
     if path != "" {
         if !is_preview(kind) { applied(mut app, path, kind); return }
@@ -169,7 +194,7 @@ fn request_photo(mut app: App, day: str, kind: str) needs { Win, std.sys.Fs, std
         if valid_jpeg(bytes) {
             let archive = false
             for file in app.lib.Downloads { if file.Path == path { archive = file.Archive } }
-            preview(day, kind == "thumb", archive, bytes)
+            preview(app, day, kind == "thumb", archive, bytes)
             return
         }
     }
@@ -181,6 +206,7 @@ fn request_photo(mut app: App, day: str, kind: str) needs { Win, std.sys.Fs, std
 
 fn feed_received(mut app: App, job: Job, data: [u8]) needs { Win, std.sys.Fs, std.sys.Clock } {
     let photos = parse_feed(data, job.attempt == 2) ?? Vec.new()
+    let before = app.lib.Photos.clone()
     if !accept(mut app.lib, move photos) {
         if job.attempt == 0 {
             enqueue(mut app, Job { kind: job.kind.clone(), attempt: 2 }, feed_url(true))
@@ -191,6 +217,7 @@ fn feed_received(mut app: App, job: Job, data: [u8]) needs { Win, std.sys.Fs, st
         return
     }
     app.offline = false
+    drop_thumbs(app.thumbs, before, app.lib)
     if job.kind == "latest" || (job.kind == "automatic" && should_apply(app.lib)) {
         let date = app.lib.Photos[0].Date.clone()
         request_photo(mut app, date, if job.kind == "latest" { "force" } else { "daily" })
@@ -218,14 +245,15 @@ fn completed(mut app: App, id: u64) needs { Win, std.sys.Fs, std.sys.Clock } {
             let url = image_url(app.lib.Photos[i], thumb, job.attempt)
             enqueue(mut app, move job, url)
         } else if previewing {
-            preview(job.date, thumb, true, "")
+            preview(app, job.date, thumb, true, "")
         } else {
             finish(mut app, "Could not download a valid wallpaper. Try again later.")
         }
         return
     }
-    if previewing { preview(job.date, thumb, job.attempt == 2, data); return }
+    if previewing { preview(app, job.date, thumb, job.attempt == 2, data); return }
     let path = store(mut app.lib, job.date, data, job.attempt == 2, std.sys.Clock.wall()) ?? ""
     if path == "" { finish(mut app, "Choose a writable download folder."); return }
     applied(mut app, path, job.kind)
+    prepare(app, job.date, job.attempt == 2, data)
 }

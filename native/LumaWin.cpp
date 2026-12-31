@@ -41,6 +41,7 @@ UINT taskbarCreated;
 ComPtr<ICoreWebView2Controller> controller;
 ComPtr<ICoreWebView2> web;
 bool loading = false, visible = false;
+unique_ptr<Gdiplus::Bitmap> placeholder;
 wstring root;
 HMENU menu, subgroup;
 wstring lastGroup;
@@ -106,6 +107,7 @@ void showError(const wchar_t* s) { trace(utf8(s)); MessageBox(window,s,L"Luma",M
 void webError() {
     loading = false;
     visible = false;
+    placeholder.reset();
     ShowWindow(window,SW_HIDE);
     showError(L"Could not open the preview. Install or repair Microsoft Edge WebView2 Runtime.");
 }
@@ -114,12 +116,38 @@ void resize() {
     GetClientRect(window,&r);
     if (controller) controller->put_Bounds(r);
 }
+// Show a saved thumbnail while WebView2 starts, laid out like the page's photo.
+void drawPlaceholder(const wstring& path, int w, int h) {
+    using namespace Gdiplus;
+    placeholder = make_unique<Bitmap>(w,h,PixelFormat32bppRGB);
+    Graphics g(placeholder.get());
+    g.Clear(Color(32,58,82));
+    if (path.empty()) return;
+    Bitmap image(path.c_str());
+    if (image.GetLastStatus() != Ok || !image.GetWidth() || !image.GetHeight()) return;
+    g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    ImageAttributes edges;
+    edges.SetWrapMode(WrapModeTileFlipXY);
+    // Enlarging a tiny copy gives the soft backdrop behind the dock.
+    Bitmap tiny(12,8,PixelFormat24bppRGB);
+    { Graphics t(&tiny); t.DrawImage(&image,0,0,12,8); }
+    g.DrawImage(&tiny,Rect(0,0,w,h),0,0,12,8,UnitPixel,&edges);
+    int top = h*432/550;
+    REAL iw = REAL(image.GetWidth()), ih = REAL(image.GetHeight());
+    REAL scale = max(w/iw,top/ih), sw = w/scale, sh = top/scale;
+    g.DrawImage(&image,RectF(0,0,REAL(w),REAL(top)),(iw-sw)/2,(ih-sh)/2,sw,sh,UnitPixel,&edges);
+    LinearGradientBrush shade(Rect(0,h/3,w,h-h/3),Color(0,5,10,18),Color(170,5,10,18),LinearGradientModeVertical);
+    g.FillRectangle(&shade,0,h/3+1,w,h-h/3-1);
+}
 void createWebView() {
     if (loading || web) return;
     loading = true;
     auto ready = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
         [](HRESULT hr, ICoreWebView2Controller* view) -> HRESULT {
             loading = false;
+            // Closed while loading, so do not leave WebView2 running unseen.
+            if (!visible) { if (view) view->Close(); return S_OK; }
             if (FAILED(hr) || !view) { webError(); return S_OK; }
             controller = view;
             trace("WebView controller initialized");
@@ -137,8 +165,10 @@ void createWebView() {
                 [](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
                     PWSTR s = nullptr;
                     if (SUCCEEDED(args->TryGetWebMessageAsString(&s))) {
-                        events.push_back({utf8(s)});
+                        auto text = utf8(s);
                         CoTaskMemFree(s);
+                        if (text == "painted") { trace(text); placeholder.reset(); }
+                        else events.push_back({text});
                     }
                     return S_OK;
                 }).Get(), &token);
@@ -170,6 +200,9 @@ void createWebView() {
                     trace(ok ? "Panel navigation complete" : "Panel navigation failed");
                     return S_OK;
                 }).Get(), &token);
+            // Let the placeholder show through until the page has a photo to draw.
+            ComPtr<ICoreWebView2Controller2> two;
+            if (SUCCEEDED(controller.As(&two))) two->put_DefaultBackgroundColor({0,0,0,0});
             resize();
             view->put_IsVisible(visible);
             HMODULE module = nullptr;
@@ -187,7 +220,7 @@ void createWebView() {
         });
     if (FAILED(CreateCoreWebView2EnvironmentWithOptions(nullptr,(root+L"\\WebView").c_str(),nullptr,env.Get()))) webError();
 }
-void show() {
+void show(const wstring& thumbnail) {
     POINT p{};
     GetCursorPos(&p);
     MONITORINFO screen{sizeof(screen)};
@@ -196,8 +229,11 @@ void show() {
     double scale = min({GetDpiForWindow(window)/96.0,(r.right-r.left-24)/584.0,(r.bottom-r.top-24)/550.0});
     int w = int(584*scale), h = int(550*scale);
     visible = true;
+    if (!web) drawPlaceholder(thumbnail,w,h);
     SetWindowPos(window,HWND_TOP,r.right-w-12,r.bottom-h-12,w,h,SWP_SHOWWINDOW);
     SetForegroundWindow(window);
+    UpdateWindow(window);
+    trace("Panel window drawn");
     if (controller) controller->put_IsVisible(TRUE);
     createWebView();
 }
@@ -219,6 +255,17 @@ LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     }
     case WM_TIMER: events.push_back({"tick"}); return 0;
     case WM_SIZE: resize(); return 0;
+    case WM_ERASEBKGND: if (placeholder) return 1; break;
+    case WM_PAINT:
+        if (placeholder) {
+            PAINTSTRUCT ps;
+            auto dc = BeginPaint(hwnd,&ps);
+            Gdiplus::Graphics(dc).DrawImage(placeholder.get(),0,0,
+                int(placeholder->GetWidth()),int(placeholder->GetHeight()));
+            EndPaint(hwnd,&ps);
+            return 0;
+        }
+        break;
     case WM_CLOSE: events.push_back({"close"}); return 0;
     case WM_COPYDATA: return FALSE;
     case WM_ENDSESSION: if (w) events.push_back({"quit"}); return 0;
@@ -370,6 +417,7 @@ API size_t luma_query(TEXT_ARG(key), char* out, size_t cap) {
     wstring value;
     if (op == L"status") value = to_wstring(current.status);
     if (op == L"pictures") value = known(FOLDERID_Pictures) + L"\\Luma";
+    if (op == L"thumbnails") value = root + L"\\Thumbnails";
     if (op == L"config") value = root + L"\\settings.json";
     if (op == L"startup" && startupEnabled()) value = L"yes";
     if (op == L"browse") value = browse();
@@ -409,11 +457,12 @@ API bool luma_action(TEXT_ARG(key), TEXT_ARG(value)) {
         commands.clear();
         lastGroup.clear();
         menu = subgroup = nullptr;
-    } else if (op == L"show") show();
+    } else if (op == L"show") show(v);
     else if (op == L"send" && web) return SUCCEEDED(web->PostWebMessageAsJson(v.c_str()));
     else if (op == L"hide") {
         visible = false;
         ShowWindow(window,SW_HIDE);
+        placeholder.reset();
         if (controller) controller->Close();
         web.Reset();
         controller.Reset();
@@ -423,6 +472,7 @@ API bool luma_action(TEXT_ARG(key), TEXT_ARG(value)) {
         web.Reset();
         controller.Reset();
         DestroyWindow(window);
+        placeholder.reset();
         Gdiplus::GdiplusShutdown(imaging);
         CoUninitialize();
     } else if (op == L"apply") {
