@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="waiting">
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>Luma</title>
@@ -14,6 +14,8 @@ button:active:not(:disabled){transform:scale(.94)}
 button:disabled{cursor:default}
 svg{width:20rem;height:20rem;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
 [hidden]{display:none!important}
+html.waiting{background:transparent}
+.waiting body{visibility:hidden}
 #view,.photo,.shade,.veil{position:absolute;inset:0}
 #view{overflow:hidden;background:linear-gradient(140deg,#597998,#203a52 55%,#292136)}
 .photo{background-size:cover;background-position:center;bottom:118rem;transition:opacity .25s}
@@ -136,7 +138,7 @@ input{width:120rem}
 </section>
 </div>
 <script>
-window.addEventListener('error',e=>{document.title='Preview error on line '+e.lineno+': '+e.message;});
+window.addEventListener('error',e=>{document.documentElement.classList.remove('waiting');document.title='Preview error on line '+e.lineno+': '+e.message;});
 const $ = id => document.getElementById(id);
 const send = message => window.chrome.webview.postMessage(message);
 const icon = name => '<svg aria-hidden="true"><use href="#'+name+'Icon"/></svg>';
@@ -145,6 +147,12 @@ for(const el of document.querySelectorAll('[data-icon]')){
   el.setAttribute('aria-label',el.title);
 }
 let state, selected, key='';
+// Luma draws a placeholder behind the page until there is a photo to show.
+function reveal(){
+  if(!document.documentElement.classList.contains('waiting')) return;
+  document.documentElement.classList.remove('waiting');
+  requestAnimationFrame(()=>requestAnimationFrame(()=>send('painted')));
+}
 const thumbs={}, photos={}, backup={}, failed={};
 function update(s){
   s.photos=s.photos.map(p=>({date:p.Date, title:p.Title, location:p.Location, credit:p.Credit, bingId:p.BingId}));
@@ -162,8 +170,9 @@ function update(s){
       el.onclick=()=>select(p.date);
       $('film').append(el);
     });
-    if(selected) select(selected);
+    // Saved thumbnails arrive at once. Decoding the large preview takes longer.
     for(const p of s.photos) if(!thumbs[p.date]) send('thumb:'+p.date);
+    if(selected) select(selected);
   }
   if(!selected && s.error) $('title').textContent='No wallpaper available';
   for(const id of ['auto','startup','schedule','time','browse','keep','refresh','folder']) $(id).disabled=s.busy;
@@ -196,6 +205,7 @@ function render(){
     $('hero').style.backgroundImage=$('reflection').style.backgroundImage='none';
     $('credit').textContent='';
     $('date').textContent='Bing daily wallpaper';
+    reveal();
     return;
   }
   const date=new Date(selected+'T12:00:00');
@@ -205,6 +215,7 @@ function render(){
   $('title').style.fontSize=p.title.length>32?'27rem':'33rem';
   $('location').textContent=p.location;
   $('credit').textContent=p.credit;
+  if(photos[selected]||thumbs[selected]) reveal();
   for(const el of [$('hero'),$('reflection'),$('wide')])
     el.style.backgroundImage=photos[selected]||thumbs[selected]||'none';
   [...$('film').children].forEach((el,i)=>{
@@ -288,6 +299,7 @@ document.onkeydown=e=>{
   }
 };
 send('ready');
+setTimeout(reveal,400);
 </script>
 </body>
 </html>

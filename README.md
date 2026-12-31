@@ -78,7 +78,7 @@ The uninstaller removes Luma’s program files, shortcuts and the sign-in entry 
 
 **Remove a portable copy.** Turn off **Start with Windows**, quit Luma and remove its extracted program files. Keep any downloads you saved there.
 
-**Optional reset.** Settings and WebView data are stored separately in `%LOCALAPPDATA%\Luma`. Back up any files you want to keep before removing that directory. Wallpapers normally live in **Pictures → Luma** or the download folder you selected.
+**Optional reset.** Settings, reduced copies of the listed photos and WebView data are stored separately in `%LOCALAPPDATA%\Luma`. Back up any files you want to keep before removing that directory. Wallpapers normally live in **Pictures → Luma** or the download folder you selected.
 
 ## Build and test
 

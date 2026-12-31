@@ -34,6 +34,9 @@ try {
     Write-Host "Windows applied $actual with $($saved.Photos.Count) photos available."
     if ($process.MainWindowTitle -notlike 'Luma - *') { throw 'Preview did not display the photo.' }
     Write-Host "WebView preview rendered $($process.MainWindowTitle)."
+    $copies = @(Get-ChildItem "$State\Thumbnails\*.jpg" -ErrorAction SilentlyContinue)
+    if (!$copies) { throw 'No thumbnails were saved for the next opening.' }
+    Write-Host "Saved $($copies.Count) reduced images."
 } finally {
     if (!$process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit() }
     Get-Content $log | Select-Object -First 100

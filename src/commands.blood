@@ -55,7 +55,7 @@ fn command(mut app: App, cmd: str) needs { Win, std.sys.Fs, std.sys.Clock } {
     if cmd == "open" || cmd == "settings" || cmd == "custom" {
         app.settings = cmd != "open"
         app.custom = cmd == "custom"
-        act("show", "")
+        act("show", newest_thumb(app))
         update(mut app)
         return
     }
