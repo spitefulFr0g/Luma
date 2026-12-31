@@ -250,7 +250,7 @@ internal sealed class TrayApp : ApplicationContext
         if (!previewOnly)
         {
             if (force || library.ShouldApply) await Apply(library.Photos[0]);
-            library.Schedule.LastSuccess = DateTimeOffset.Now;
+            library.Schedule.Checked(DateTimeOffset.Now);
         }
         retryAt = default;
     }

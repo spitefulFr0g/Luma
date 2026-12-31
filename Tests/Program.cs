@@ -69,11 +69,23 @@ finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
 
 var morning = new DateTimeOffset(2026, 3, 1, 8, 0, 0, TimeSpan.FromHours(-5));
 var plan = new Schedule { Mode = "time" };
+Check(plan.Due(morning.AddHours(-2)), "launch before scheduled time");
+plan.Checked(morning.AddHours(-2));
 Check(!plan.Due(morning.AddMinutes(-1)) && plan.Due(morning), "custom local time");
-plan.LastSuccess = morning;
+plan.Checked(morning);
 Check(!plan.Due(morning.AddHours(1)) && plan.Due(morning.AddDays(1).AddHours(2)), "once per day and catch-up");
+var midnight = morning.AddHours(16);
+Check(plan.Due(midnight), "local midnight");
+plan.Checked(midnight);
+Check(!plan.Due(midnight.AddMinutes(1)) && plan.Due(midnight.AddHours(8)), "new day plus scheduled time");
 plan.Mode = "six";
+plan.Checked(morning);
 Check(!plan.Due(morning.AddHours(5)) && plan.Due(morning.AddHours(6)), "six-hour interval");
+
+plan.Checked(midnight.AddMinutes(-1));
+Check(plan.Due(midnight), "midnight overrides interval");
+var restart = System.Text.Json.JsonSerializer.Deserialize<Schedule>(System.Text.Json.JsonSerializer.Serialize(plan))!;
+Check(restart.Due(midnight.AddMinutes(-1)), "same-day restart");
 
 if (args.Contains("--live"))
 {

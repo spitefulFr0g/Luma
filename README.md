@@ -3,7 +3,7 @@
 <p align="center">A Windows tray app that sets Bing’s daily photo as your wallpaper.</p>
 <p align="center"><a href="https://github.com/spitefulFr0g/Luma/releases/download/v0.1.0/Luma-v0.1.0-win-x64.zip"><strong>Download for Windows x64</strong></a> · <a href="https://github.com/spitefulFr0g/Luma/releases/tag/v0.1.0">Release notes and checksum</a></p>
 
-**Luma changes your desktop on first launch.** It checks the US edition of Bing every hour while it runs. When a new daily image appears, Luma downloads and applies it automatically. Pick an older photo and it stays until the next daily image arrives.
+**Luma changes your desktop on first launch.** With automatic updates enabled, it checks the US edition of Bing at launch, on each local date change and on your chosen schedule (hourly by default). When a new daily image appears, Luma downloads and applies it automatically. Pick an older photo and it stays until the next daily image arrives.
 
 <p align="center"><img src="docs/today.png" alt="Luma showing the current wallpaper, a row of eight previews and the daily wallpaper toggle" width="584"></p>
 
@@ -35,7 +35,7 @@ Screenshots show the embedded panel rendered in Chromium with real Bing images a
 
 ## Schedule and storage
 
-Right-click the tray icon and open **Schedule**. Choose **Every hour**, **Every 6 hours**, **Daily at…** with a local time, or **Manual only**. The **Daily wallpaper** switch pauses and resumes automatic checks. Luma checks when due after sleep, provided it is running. For a daily time, launching later that same day catches up with the scheduled check. If an automatic request fails, Luma retries after 15 minutes.
+Right-click the tray icon and open **Schedule**. Choose **Every hour**, **Every 6 hours**, **Daily at…** with a local time, or **Manual only**. The **Daily wallpaper** switch pauses and resumes automatic checks. Luma notices a new day at midnight or when it resumes from sleep. If you choose 8 AM, an earlier launch or midnight check still leaves the 8 AM check in place. If two checks are due together, Luma makes one request. Manual mode skips launch, date and scheduled updates. If an automatic request fails, Luma retries after 15 minutes.
 
 **Choose download folder…** changes where future wallpapers are saved. The default is **Pictures → Luma**. Existing downloads stay in the previous folder. **Keep wallpapers** offers 1, 7, 14, 30 or 90 days, or forever. The default is 30 days from download. Shortening retention can immediately remove expired downloads. Cleanup runs only in the selected folder and skips the current wallpaper, changed files and files outside Luma’s download records.
 
