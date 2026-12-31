@@ -9,6 +9,7 @@ public sealed class Library
 {
     public string Folder { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Luma");
+    public Schedule Schedule { get; init; } = new();
     public bool Daily { get; set; } = true;
     public int KeepDays { get; set; } = 30;
     public string? LastDaily { get; set; }

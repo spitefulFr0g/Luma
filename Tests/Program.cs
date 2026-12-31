@@ -67,6 +67,14 @@ try
 }
 finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
 
+var morning = new DateTimeOffset(2026, 3, 1, 8, 0, 0, TimeSpan.FromHours(-5));
+var plan = new Schedule { Mode = "time" };
+Check(!plan.Due(morning.AddMinutes(-1)) && plan.Due(morning), "custom local time");
+plan.LastSuccess = morning;
+Check(!plan.Due(morning.AddHours(1)) && plan.Due(morning.AddDays(1).AddHours(2)), "once per day and catch-up");
+plan.Mode = "six";
+Check(!plan.Due(morning.AddHours(5)) && plan.Due(morning.AddHours(6)), "six-hour interval");
+
 if (args.Contains("--live"))
 {
     foreach (bool block in new[] { false, true })
