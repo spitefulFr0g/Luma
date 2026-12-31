@@ -1,0 +1,56 @@
+name: Check Luma v0.1.0 on Windows
+on:
+  push:
+    branches: [verify-v0.1.0]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet run --project Tests --configuration Release
+      - name: Check the published application
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.0 -p '*.zip' -p 'SHA256SUMS.txt'
+          if ($LASTEXITCODE -ne 0) {
+            dotnet publish Desktop/Luma.csproj -c Release -r win-x64 --self-contained true -o Luma -p:DebugType=None -p:DebugSymbols=false
+          } else {
+            $zip = 'Luma-v0.1.0-win-x64.zip'
+            $digest = (Get-FileHash $zip).Hash.ToLowerInvariant()
+            if (!(Get-Content SHA256SUMS.txt).StartsWith($digest)) { throw 'Wrong ZIP checksum' }
+            Expand-Archive $zip -DestinationPath .
+          }
+          $config = Join-Path $env:LOCALAPPDATA 'Luma/settings.json'
+          $process = Start-Process ./Luma/Luma.exe -PassThru
+          try {
+            for ($i=0; $i -lt 90; $i++) {
+              Start-Sleep 1
+              if ($process.HasExited) { throw "Application exited: $($process.ExitCode)" }
+              if (Test-Path $config) {
+                $state = Get-Content $config -Raw | ConvertFrom-Json
+                if ($state.AppliedPath) { break }
+              }
+            }
+            if (!$state.AppliedPath) {
+              Get-Process Luma | Select-Object MainWindowTitle
+              throw 'No successful wallpaper change recorded'
+            }
+            $actual = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').WallPaper
+            Write-Host "Applied $($state.LastDaily) wallpaper. Registry path: $actual"
+            if (!(Test-Path $state.AppliedPath)) { throw 'Missing wallpaper file' }
+            if (!$actual) { throw 'Windows did not record the change' }
+            if ($actual -ne $state.AppliedPath) { throw 'Windows wallpaper differs from applied path' }
+            if (!(Test-Path "$env:LOCALAPPDATA/Luma/WebView")) { throw 'WebView profile not found' }
+          } finally {
+            if (!$process.HasExited) { Stop-Process -Id $process.Id }
+          }
