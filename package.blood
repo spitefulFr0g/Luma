@@ -1,0 +1,21 @@
+Package {
+    name: "luma"
+    version: "0.2.0"
+    toolchain: "0.0.28"
+    entry: "luma.main"
+    src: "src"
+    windows: Windows {
+        icon: "Desktop/luma.ico"
+        product: "Luma"
+        description: "Luma daily wallpaper"
+        company: "spitefulFr0g"
+    }
+    ffi: Ffi {
+        symbols: ["luma_*"]
+        windows: Link {
+            libs: ["LumaWin"]
+            lib_dirs: ["native"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}

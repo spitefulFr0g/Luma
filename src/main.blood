@@ -1,0 +1,231 @@
+namespace luma
+struct App {
+    lib: Library
+    busy: bool = false
+    error: str = ""
+    offline: bool = false
+    path: str
+    ready: bool = false
+    settings: bool = false
+    custom: bool = false
+    last: Moment = Moment { day: "", minute: 0, seconds: 0 }
+    retry: i64 = 0
+    cleanup: i64 = 0
+    jobs: Vec<Job> = Vec.new()
+    serial: u64 = 0
+}
+
+struct Job {
+    id: u64 = 0
+    kind: str
+    date: str = ""
+    attempt: u64 = 0
+}
+
+pub fn main() {
+    provide { std.sys.Host, Win } {
+        if !Win.start() { return }
+        let path = query("config")
+        let lib = Library { Folder: query("pictures") }
+        if std.sys.Fs.exists(path) ?? false {
+            let raw = std.sys.Fs.read_text(path) ?? ""
+            lib = std.json.decode<Library>(raw) catch { _ => {
+                act("fatal", "Could not read settings.json. Your settings were left untouched.")
+                act("exit", "")
+                return
+            } }
+        }
+        let app = App { lib, path }
+        if !std.os.args().contains("--tray") { act("show", "") }
+        tick(mut app)
+        let buffer = Vec.filled<u8>(8192, 0)
+        loop {
+            let n = Win.next(mut buffer)
+            let msg = std.bytes.to_str(buffer[..n]) ?? ""
+            if msg == "quit" { break }
+            if msg != "" { command(mut app, msg) }
+        }
+        act("exit", "")
+    }
+}
+
+fn save(mut app: App) needs { std.sys.Fs } {
+    std.sys.Fs.write_atomic(app.path, std.json.encode(app.lib)) catch { _ => {
+        app.error = "Could not save settings. Check your Windows profile folder."
+    } }
+}
+
+@derive(std.Json)
+struct PanelState {
+    photos: Vec<Photo>
+    folder: str
+    keepDays: u64
+    daily: bool
+    time: str
+    mode: str
+    schedule: str
+    startup: bool
+    current: str
+    settings: bool
+    busy: bool
+    offline: bool
+    error: str
+    today: str
+    archive: bool
+}
+
+@derive(std.Json)
+struct Message { state: PanelState }
+
+fn update(mut app: App) needs { Win, std.sys.Clock } {
+    if !app.ready { return }
+    let current = query("current")
+    let archive = false
+    for d in app.lib.Downloads { if d.Path == current { archive = d.Archive } }
+    let s = PanelState {
+        photos: app.lib.Photos.clone(), folder: app.lib.Folder.clone(), keepDays: app.lib.KeepDays,
+        daily: app.lib.Daily, time: short_time(app.lib.Schedule.LocalTime),
+        mode: app.lib.Schedule.Mode.clone(), schedule: schedule_label(app.lib),
+        startup: query("startup") == "yes", current: current_day(app.lib, current),
+        settings: app.settings, busy: app.busy, offline: app.offline,
+        error: app.error.clone(), today: now().day, archive
+    }
+    act("send", std.json.encode(Message { state: s }))
+    if app.custom { act("send", r#"{"custom":true}"#) }
+    app.settings = false
+    app.custom = false
+}
+
+fn finish(mut app: App, error: str) needs { Win, std.sys.Clock, std.sys.Fs } {
+    app.busy = false
+    app.error = error.clone()
+    if error == "" {
+        save(mut app)
+    } else {
+        app.retry = now().seconds + 900
+        if !app.ready { act("notify", error) }
+    }
+    update(mut app)
+}
+
+fn refresh_job(kind: str) -> bool {
+    kind == "automatic" || kind == "latest" || kind == "refresh"
+}
+
+fn enqueue(mut app: App, move job: Job, url: str) needs { Win } {
+    app.serial = app.serial + 1
+    job.id = app.serial
+    let feed = refresh_job(job.kind)
+    Win.fetch(job.id, url, if feed { 16777216 } else { 25165824 },
+        if job.attempt == 2 { 25000 } else { 10000 })
+    app.jobs.push(move job)
+}
+
+fn refresh(mut app: App, kind: str) needs { Win, std.sys.Clock } {
+    app.busy = true
+    app.error = ""
+    update(mut app)
+    enqueue(mut app, Job { kind: kind.clone() }, feed_url(false))
+}
+
+fn applied(mut app: App, path: str, kind: str) needs { Win, std.sys.Fs, std.sys.Clock } {
+    if !Win.action("apply", path) {
+        finish(mut app, "Windows could not set this wallpaper.")
+        return
+    }
+    app.lib.AppliedPath = .Some(path.clone())
+    app.lib.LastDaily = .Some(app.lib.Photos[0].Date.clone())
+    let moment = now()
+    if kind != "apply" { app.last = moment.clone() }
+    app.retry = 0
+    prune(mut app.lib, path, moment.seconds)
+    finish(mut app, "")
+}
+
+@derive(std.Json)
+struct Preview { date: str, thumb: bool, archive: bool, failed: bool, data: str }
+
+fn preview(day: str, thumb: bool, archive: bool, data: [u8]) needs { Win } {
+    let ok = valid_jpeg(data) && Win.image(data, if thumb { 200 } else { 1440 })
+    let msg = Preview { date: day.clone(), thumb, archive, failed: !ok,
+        data: if ok { std.enc.base64_str(body(), .Standard) } else { "" } }
+    act("send", std.json.encode(msg))
+}
+
+fn is_preview(kind: str) -> bool { kind == "thumb" || kind == "preview" }
+
+fn request_photo(mut app: App, day: str, kind: str) needs { Win, std.sys.Fs, std.sys.Clock } {
+    let i = photo_index(app.lib, day)
+    if i == app.lib.Photos.len() { return }
+    if !is_preview(kind) {
+        app.busy = true
+        app.error = ""
+        update(mut app)
+    }
+    let path = existing(app.lib, day)
+    if path != "" {
+        if !is_preview(kind) { applied(mut app, path, kind); return }
+        let bytes = std.sys.Fs.read(path) ?? Vec.new()
+        if valid_jpeg(bytes) {
+            let archive = false
+            for file in app.lib.Downloads { if file.Path == path { archive = file.Archive } }
+            preview(day, kind == "thumb", archive, bytes)
+            return
+        }
+    }
+    let photo = app.lib.Photos[i].clone()
+    let attempt: u64 = if photo.BingId is .None { 2 } else { 0 }
+    let link = image_url(photo, kind == "thumb", attempt)
+    enqueue(mut app, Job { kind: kind.clone(), date: day.clone(), attempt }, link)
+}
+
+fn feed_received(mut app: App, job: Job, data: [u8]) needs { Win, std.sys.Fs, std.sys.Clock } {
+    let photos = parse_feed(data, job.attempt == 2) ?? Vec.new()
+    if !accept(mut app.lib, move photos) {
+        if job.attempt == 0 {
+            enqueue(mut app, Job { kind: job.kind.clone(), attempt: 2 }, feed_url(true))
+        } else {
+            app.offline = true
+            finish(mut app, "Could not refresh from Bing or the archive. Check your connection.")
+        }
+        return
+    }
+    app.offline = false
+    if job.kind == "latest" || (job.kind == "automatic" && should_apply(app.lib)) {
+        let date = app.lib.Photos[0].Date.clone()
+        request_photo(mut app, date, if job.kind == "latest" { "force" } else { "daily" })
+    } else {
+        if job.kind == "automatic" { app.last = now() }
+        app.retry = 0
+        finish(mut app, "")
+    }
+}
+
+fn completed(mut app: App, id: u64) needs { Win, std.sys.Fs, std.sys.Clock } {
+    let index = app.jobs.len()
+    for i in 0..app.jobs.len() { if app.jobs[i].id == id { index = i } }
+    let job = app.jobs.remove(index) catch { _ => return }
+    let data = body()
+    if refresh_job(job.kind) { feed_received(mut app, job, data); return }
+    let thumb = job.kind == "thumb"
+    let previewing = is_preview(job.kind)
+    if previewing && !app.ready { return }
+    let i = photo_index(app.lib, job.date)
+    if i >= app.lib.Photos.len() { return }
+    if !valid_jpeg(data) || !Win.image(data, 0) {
+        if job.attempt < 2 {
+            job.attempt = if job.attempt == 0 && !thumb && query("status") == "404" { 1 } else { 2 }
+            let url = image_url(app.lib.Photos[i], thumb, job.attempt)
+            enqueue(mut app, move job, url)
+        } else if previewing {
+            preview(job.date, thumb, true, "")
+        } else {
+            finish(mut app, "Could not download a valid wallpaper. Try again later.")
+        }
+        return
+    }
+    if previewing { preview(job.date, thumb, job.attempt == 2, data); return }
+    let path = store(mut app.lib, job.date, data, job.attempt == 2, std.sys.Clock.wall()) ?? ""
+    if path == "" { finish(mut app, "Choose a writable download folder."); return }
+    applied(mut app, path, job.kind)
+}

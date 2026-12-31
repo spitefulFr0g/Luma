@@ -146,6 +146,7 @@ for(const el of document.querySelectorAll('[data-icon]')){
 let state, selected, key='';
 const thumbs={}, photos={}, backup={}, failed={};
 function update(s){
+  s.photos=s.photos.map(p=>({date:p.Date, title:p.Title, location:p.Location, credit:p.Credit, bingId:p.BingId}));
   state=s;
   const changed=key!==JSON.stringify(s.photos);
   key=JSON.stringify(s.photos);

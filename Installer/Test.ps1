@@ -1,7 +1,7 @@
 # Only run on a disposable Windows runner. This exercises real per-user setup.
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot\.."
-$version = ([xml](Get-Content Desktop/Luma.csproj -Raw)).Project.PropertyGroup.Version
+$version = (Select-String 'version: "([^"]+)"' package.blood).Matches[0].Groups[1].Value
 $setup = (Resolve-Path "dist/Luma-v$version-Setup-x64.exe").Path
 $folder = "$env:LOCALAPPDATA\Programs\Luma"
 $exe = "$folder\Luma.exe"

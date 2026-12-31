@@ -1,0 +1,65 @@
+namespace luma
+
+struct Moment {
+    day: str
+    minute: u64
+    seconds: i64
+}
+
+fn now() -> Moment needs { std.sys.Clock } {
+    let stamp = std.sys.Clock.wall()
+    let local = std.time.local(stamp) ?? std.time.utc(stamp)
+    Moment { day: std.time.format_date(local.date),
+        minute: local.time.hour.to_u64() * 60 + local.time.minute.to_u64(),
+        seconds: stamp.ns / 1000000000 }
+}
+
+fn short_time(s: str) -> str {
+    if s.len() < 5 { return "08:00" }
+    std.bytes.to_str(std.bytes.of_str(s)[..5]) ?? "08:00"
+}
+
+fn minute_of_day(value: str) -> u64 {
+    let parts = value.split(":")
+    if parts.len() != 2 || parts[0].len() != 2 || parts[1].len() != 2 { return 1440 }
+    let h = std.num.parse_u64(parts[0]) ?? 24
+    let m = std.num.parse_u64(parts[1]) ?? 60
+    if h < 24 && m < 60 { h * 60 + m } else { 1440 }
+}
+
+fn due(lib: Library, last: Moment, current: Moment, retry: i64) -> bool {
+    if !lib.Daily || current.seconds < retry { return false }
+    // An empty last day marks launch. A late wake also satisfies today's timed run.
+    if last.day != current.day { return true }
+    if lib.Schedule.Mode == "time" {
+        let target = minute_of_day(short_time(lib.Schedule.LocalTime))
+        return current.minute >= target && last.minute < target
+    }
+    let interval: i64 = if lib.Schedule.Mode == "six" { 21600 } else { 3600 }
+    current.seconds - last.seconds >= interval
+}
+
+fn schedule_label(lib: Library) -> str {
+    if !lib.Daily { return "Manual only" }
+    if lib.Schedule.Mode == "time" { return "Daily at ${short_time(lib.Schedule.LocalTime)}" }
+    if lib.Schedule.Mode == "six" { "Every 6 hours" } else { "Every hour" }
+}
+
+test "launch, overnight resume, no duplicate late check, retries and intervals" {
+    let lib = Library { Folder: "pictures", Schedule: Schedule { Mode: "time" } }
+    let previous = Moment { day: "", minute: 0, seconds: 0 }
+    let early = Moment { day: "2026-01-02", minute: 420, seconds: 25200 }
+    let late = Moment { day: "2026-01-02", minute: 540, seconds: 32400 }
+    assert due(lib, previous, early, 0)
+    assert due(lib, previous, late, 0)
+    assert due(lib, early, late, 0)
+    assert !due(lib, late, late, 0)
+    assert !due(lib, early, late, 33000)
+    assert due(lib, late, Moment { day: "2026-01-03", minute: 0, seconds: 86400 }, 0)
+    lib.Schedule.Mode = "six"
+    assert !due(lib, early, late, 0)
+    lib.Schedule.Mode = "hourly"
+    assert due(lib, early, late, 0)
+    lib.Daily = false
+    assert !due(lib, previous, late, 0)
+}

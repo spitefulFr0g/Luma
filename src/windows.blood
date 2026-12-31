@@ -1,0 +1,57 @@
+namespace luma
+
+// All text crossing the ABI uses length-delimited UTF-8. Windows owns its
+// callback queue; no Blood pointer is kept after a native call returns.
+extern service Win {
+    fn start() -> bool = "luma_start"
+    fn next(mut out: [u8]) -> u64 = "luma_next"
+    fn query(key: [u8], mut out: [u8]) -> u64 = "luma_query"
+    fn action(key: [u8], value: [u8]) -> bool = "luma_action"
+    fn item(group: [u8], title: [u8], cmd: [u8], checked: bool, enabled: bool) = "luma_item"
+    fn fetch(id: u64, url: [u8], limit: u64, timeout: u32) = "luma_fetch"
+    fn size() -> u64 = "luma_size"
+    fn read(mut out: [u8]) = "luma_read"
+    fn image(jpeg: [u8], width: u32) -> bool = "luma_image"
+}
+
+fn query(key: str) -> str needs { Win } {
+    let out = Vec.filled<u8>(131072, 0)
+    let n = Win.query(key, mut out)
+    std.bytes.to_str(out[..n]) ?? ""
+}
+
+fn act(key: str, value: str) needs { Win } {
+    let _ = Win.action(key, value)
+}
+
+fn body() -> Vec<u8> needs { Win } {
+    let data = Vec.filled<u8>(Win.size(), 0)
+    Win.read(mut data)
+    data
+}
+
+fn menu(app: App) needs { Win } {
+    let s = app.lib
+    let free = !app.busy
+    let many = free && s.Photos.len() > 1
+    Win.item("", "Open Luma", "open", false, true)
+    Win.item("", "Set latest wallpaper", "latest", false, free)
+    Win.item("", "Previous wallpaper", "previous", false, many)
+    Win.item("", "Next wallpaper", "next", false, many)
+    Win.item("", "", "", false, false)
+    let mode = s.Schedule.Mode
+    Win.item("Schedule", "Every hour", "schedule:hourly", s.Daily && mode == "hourly", free)
+    Win.item("Schedule", "Every 6 hours", "schedule:six", s.Daily && mode == "six", free)
+    Win.item("Schedule", "Daily at ${short_time(s.Schedule.LocalTime)}…", "custom", s.Daily && mode == "time", free)
+    Win.item("Schedule", "Manual only", "schedule:manual", !s.Daily, free)
+    for days in [1u64, 7, 14, 30, 90, 0] {
+        let label = if days == 0 { "Forever" } else if days == 1 { "1 day" } else { "$days days" }
+        Win.item("Keep wallpapers", label, "keep:$days", days == s.KeepDays, free)
+    }
+    Win.item("", "Choose download folder…", "browse", false, free)
+    Win.item("", "Open download folder", "folder", false, true)
+    Win.item("", "Settings", "settings", false, true)
+    Win.item("", "", "", false, false)
+    Win.item("", "Quit Luma", "quit", false, true)
+    act("menu", "")
+}

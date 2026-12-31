@@ -1,0 +1,101 @@
+namespace luma
+
+fn feed_url(archive: bool) -> str {
+    if archive {
+        "https://raw.githubusercontent.com/npanuhin/Bing-Wallpaper-Archive/master/api/US/en.json"
+    } else {
+        "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-US"
+    }
+}
+
+fn valid_id(id: str) -> bool {
+    if !id.starts_with("OHR.") || id.len() > 164 || id.len() < 5 { return false }
+    for c in std.bytes.of_str(id) {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+             c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-') { return false }
+    }
+    true
+}
+
+fn valid_date(date: str) -> bool {
+    if date.len() != 10 { return false }
+    let _ = std.time.parse_date(date) catch { _ => return false }
+    true
+}
+
+fn image_url(photo: Photo, thumb: bool, attempt: u64) -> str {
+    if !valid_date(photo.Date) { return "" }
+    if photo.BingId is .Some(id) {
+        if valid_id(id) && attempt < 2 {
+            let size = if thumb { "400x240" } else if attempt == 0 { "UHD" } else { "1920x1080" }
+            return "https://www.bing.com/th?id=${id}_$size.jpg"
+        }
+    }
+    "https://bing.npanuhin.me/US/en/${photo.Date}.jpg"
+}
+
+fn valid_jpeg(data: [u8]) -> bool {
+    data.len() >= 512 && data.len() <= 25165824 &&
+        data[0] == 255 && data[1] == 216 && data[2] == 255 &&
+        data[data.len()-2] == 255 && data[data.len()-1] == 217
+}
+
+fn field(row: std.json.Cursor, key: str) -> str {
+    row.str_or(key, "") ?? ""
+}
+
+fn parse_photo(row: std.json.Cursor, archive: bool) -> Option<Photo> {
+    if archive {
+        let date = field(row, "date")
+        if !valid_date(date) { return .None }
+        return .Some(Photo { Date: date, Title: field(row, "caption"), Location: field(row, "title"),
+            Credit: field(row, "copyright") })
+    }
+    let day = field(row, "startdate")
+    let id = field(row, "urlbase").strip_prefix("/th?id=") ?? ""
+    if day.len() != 8 || !valid_id(id) { return .None }
+    let b = std.bytes.of_str(day)
+    let year = std.bytes.to_str(b[..4]) ?? ""
+    let month = std.bytes.to_str(b[4..6]) ?? ""
+    let dd = std.bytes.to_str(b[6..]) ?? ""
+    let date = "$year-$month-$dd"
+    if !valid_date(date) { return .None }
+    let text = field(row, "copyright")
+    let parts = text.splitn("(©", 2)
+    let credit = if parts.len() == 2 { "©${parts[1].strip_suffix(")") ?? parts[1].clone()}" } else { "" }
+    .Some(Photo { Date: date, Title: field(row, "title"), Location: parts[0].trim(),
+        Credit: credit, BingId: .Some(id) })
+}
+
+// Use the newest eight distinct dates, independent of the source's ordering.
+fn parse_feed(bytes: [u8], archive: bool) -> Vec<Photo> fails { std.json.Bad } {
+    let root = std.json.Cursor.new(bytes)
+    let rows = if archive { root } else { root.field("images")? }
+    let out: Vec<Photo> = Vec.new()
+    loop {
+        let .Some(row) = rows.next_elem()? else { break }
+        let .Some(photo) = parse_photo(row, archive) else { continue }
+        if out.len() == 8 && photo.Date <= out[7].Date { continue }
+        let duplicate = false
+        for old in out { if old.Date == photo.Date { duplicate = true } }
+        if !duplicate { out.insert_top_k(photo, 8, { a, b => a.Date > b.Date }) }
+    }
+    out
+}
+
+test "Bing feed, archive fallback and safe image hosts" {
+    let photos = parse_feed(r#"{"images":[{"urlbase":"/th?id=OHR.London_EN-354","startdate":"20261231","copyright":"London (© Artist)","title":"Fireworks"}]}"#, false)?
+    assert photos.len() == 1
+    assert photos[0].Date == "2026-12-31"
+    assert photos[0].Location == "London"
+    assert photos[0].Credit == "© Artist"
+    assert image_url(photos[0], false, 0).ends_with("_UHD.jpg")
+    assert image_url(photos[0], true, 0).ends_with("_400x240.jpg")
+    assert image_url(photos[0], false, 1).ends_with("_1920x1080.jpg")
+    assert image_url(photos[0], false, 2) == "https://bing.npanuhin.me/US/en/2026-12-31.jpg"
+    let backup = parse_feed(r#"[{"date":"2026-01-01"},{"date":"2026-01-02","url":"http://invalid/"},{"date":"2026-01-02"},{"date":"2026-02-30"}]"#, true)?
+    assert backup.len() == 2
+    assert image_url(backup[0], true, 0) == "https://bing.npanuhin.me/US/en/2026-01-02.jpg"
+    assert !valid_jpeg("Blocked")
+    assert !valid_id("OHR.fake&evil")
+}

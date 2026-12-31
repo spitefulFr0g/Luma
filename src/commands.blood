@@ -1,0 +1,113 @@
+namespace luma
+
+fn tick(mut app: App) needs { Win, std.sys.Clock, std.sys.Fs } {
+    if app.busy { return }
+    let time = now()
+    if time.seconds >= app.cleanup {
+        app.cleanup = time.seconds + 21600
+        let count = app.lib.Downloads.len()
+        prune(mut app.lib, query("current"), time.seconds)
+        if app.lib.Downloads.len() != count { save(mut app) }
+    }
+    if due(app.lib, app.last, time, app.retry) { refresh(mut app, "automatic") }
+}
+
+fn setting(mut lib: Library, key: str, value: str) -> bool {
+    if key == "daily" { lib.Daily = !lib.Daily; return true }
+    if key == "keep" {
+        let days = std.num.parse_u64(value) ?? 999
+        if days == 0 || days == 1 || days == 7 || days == 14 || days == 30 || days == 90 {
+            lib.KeepDays = days
+            return true
+        }
+    }
+    if key == "time" && minute_of_day(value) < 1440 {
+        lib.Schedule.LocalTime = "$value:00"
+        lib.Schedule.Mode = "time"
+        lib.Daily = true
+        return true
+    }
+    if key == "schedule" {
+        if value == "manual" { lib.Daily = false; return true }
+        if value == "six" || value == "hourly" {
+            lib.Schedule.Mode = value.clone()
+            lib.Daily = true
+            return true
+        }
+    }
+    false
+}
+
+fn command(mut app: App, cmd: str) needs { Win, std.sys.Fs, std.sys.Clock } {
+    if cmd == "tick" { tick(mut app); return }
+    if cmd == "menu" { menu(app); return }
+    if cmd == "close" {
+        app.ready = false
+        act("hide", "")
+        return
+    }
+    if cmd == "ready" {
+        app.ready = true
+        update(mut app)
+        if app.lib.Photos.len() == 0 && !app.busy && !app.lib.Daily { refresh(mut app, "refresh") }
+        return
+    }
+    if cmd == "open" || cmd == "settings" || cmd == "custom" {
+        app.settings = cmd != "open"
+        app.custom = cmd == "custom"
+        act("show", "")
+        update(mut app)
+        return
+    }
+    let parts = cmd.splitn(":", 2)
+    let key = parts[0].clone()
+    let value = if parts.len() == 2 { parts[1].clone() } else { "" }
+    if key == "http" { completed(mut app, std.num.parse_u64(value) ?? 0); return }
+    if is_preview(key) { request_photo(mut app, value, key); return }
+    if app.busy { return }
+    if key == "latest" || key == "refresh" { refresh(mut app, key); return }
+    if key == "apply" { request_photo(mut app, value, key); return }
+    if key == "previous" || key == "next" {
+        let count = app.lib.Photos.len()
+        if count == 0 { return }
+        let current = photo_index(app.lib, current_day(app.lib, query("current"))) % count
+        let shift = if key == "previous" { 1 } else { count - 1 }
+        let day = app.lib.Photos[(current + shift) % count].Date.clone()
+        request_photo(mut app, day, "apply")
+        act("send", "{\"select\":${std.json.encode(day)}}")
+        return
+    }
+    app.error = ""
+    if key == "browse" {
+        let folder = query("browse")
+        if folder != "" { app.lib.Folder = folder }
+    } else if key == "folder" {
+        std.sys.Fs.make_dir_all(app.lib.Folder) catch { _ => { app.error = "Could not open folder." } }
+        if app.error == "" { act("folder", app.lib.Folder) }
+    } else if key == "startup" {
+        if !Win.action("startup", "") { app.error = "Could not change Windows startup." }
+    } else if setting(mut app.lib, key, value) {
+        if key == "keep" { prune(mut app.lib, query("current"), now().seconds) }
+    } else { return }
+    save(mut app)
+    update(mut app)
+}
+
+test "validate preferences and preserve manual selections" {
+    let lib = Library { Folder: "test" }
+    assert !setting(mut lib, "keep", "2")
+    assert setting(mut lib, "keep", "90")
+    assert !setting(mut lib, "time", "25:00")
+    assert setting(mut lib, "time", "06:30")
+    assert lib.Schedule.LocalTime == "06:30:00"
+    let incoming = parse_feed(r#"[{"date":"2026-01-01"},{"date":"2026-01-02"}]"#, true)?
+    assert accept(mut lib, move incoming)
+    assert should_apply(lib)
+    lib.LastDaily = .Some("2026-01-02")
+    assert !should_apply(lib)
+    let stale = parse_feed(r#"[{"date":"2026-01-01"}]"#, true)?
+    assert !accept(mut lib, move stale)
+    assert lib.Photos[0].Date == "2026-01-02"
+    assert setting(mut lib, "schedule", "manual")
+    assert !lib.Daily
+}

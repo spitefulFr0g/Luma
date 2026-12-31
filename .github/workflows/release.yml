@@ -1,61 +1,36 @@
-name: Windows release
+name: Blood for Windows
 on:
+  push:
+    branches: [blood]
   workflow_dispatch:
-    inputs:
-      draft:
-        description: Attach the tested packages to a new draft release
-        type: boolean
-        default: false
 permissions:
   contents: read
-
 jobs:
-  build:
+  windows:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: 10.0.x
-      - name: Test core
-        run: dotnet run --project Tests -c Release
-      - name: Locate Inno Setup
+      - name: Configure Windows SDK, MSVC and Inno Setup
         run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\Common7\Tools\VsDevCmd.bat`" -arch=x64 -host_arch=x64 >nul && set" | ForEach-Object {
+            if ($_ -match '^(PATH|LIB|LIBPATH|INCLUDE|WindowsSdkDir|WindowsSDKVersion|VCToolsInstallDir|VCINSTALLDIR|UniversalCRTSdkDir|UCRTVersion)=') {
+              $_ >> $env:GITHUB_ENV
+            }
+          }
           if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress
           }
-      - name: Build installer and portable ZIP
+      - name: Compile and test Blood, build Windows installer
         run: ./Installer/Build.ps1
-      - name: Verify install, launch, reinstall and removal
+      - name: Verify installation, tray, reinstall and removal
         run: ./Installer/Test.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
-          name: windows-packages
+          name: Luma-Blood-Windows
           path: dist/*
           if-no-files-found: error
           compression-level: 0
-
-  draft:
-    needs: build
-    if: inputs.draft && github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-packages
-          path: dist
-      - name: Create a draft at the tested commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd dist
-          sha256sum --check SHA256SUMS.txt
-          setup=$(ls Luma-v*-Setup-x64.exe)
-          tag=${setup#Luma-}
-          tag=${tag%-Setup-x64.exe}
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Luma $tag" --notes "Windows x64 installer and portable ZIP" "$setup" *.zip SHA256SUMS.txt

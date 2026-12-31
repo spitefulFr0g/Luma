@@ -6,3 +6,12 @@ obj/
 publish/
 node_modules/
 dist/
+.blood/
+*.exe
+*.lib
+*.dll
+*.exp
+*.obj
+*.pdb
+*.res
+native/sdk/

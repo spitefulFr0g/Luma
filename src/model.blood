@@ -1,0 +1,164 @@
+namespace luma
+
+@derive(std.Json)
+struct Photo {
+    Date: str
+    Title: str
+    Location: str
+    Credit: str
+    BingId: Option<str> = .None
+}
+
+@derive(std.Json)
+struct Download {
+    Path: str
+    Date: str
+    Digest: str
+    SavedAt: str
+    Archive: bool
+}
+
+@derive(std.Json)
+struct Schedule {
+    Mode: str = "hourly"
+    LocalTime: str = "08:00:00"
+}
+
+@derive(std.Json)
+struct Library {
+    Folder: str
+    Daily: bool = true
+    KeepDays: u64 = 30
+    Schedule: Schedule = Schedule {}
+    LastDaily: Option<str> = .None
+    AppliedPath: Option<str> = .None
+    Photos: Vec<Photo> = Vec.new()
+    Downloads: Vec<Download> = Vec.new()
+}
+
+test "read .NET library" {
+    let lib = std.json.decode<Library>(r#"{"Folder":"new","Daily":false,"Photos":[],"Extra":true}"#)?
+    assert lib.Folder == "new"
+    assert lib.KeepDays == 30
+    assert !lib.Daily
+}
+
+fn accept(mut lib: Library, move incoming: Vec<Photo>) -> bool {
+    if incoming.len() == 0 { return false }
+    if lib.Photos.len() > 0 && lib.Photos[0].Date > incoming[0].Date { return false }
+    lib.Photos = move incoming
+    true
+}
+
+fn should_apply(lib: Library) -> bool {
+    if lib.Photos.len() == 0 || !lib.Daily { return false }
+    if lib.LastDaily is .Some(day) { return lib.Photos[0].Date > day }
+    true
+}
+
+fn current_day(lib: Library, active: str) -> str {
+    for file in lib.Downloads {
+        if file.Path == active { return file.Date.clone() }
+    }
+    ""
+}
+
+fn photo_index(lib: Library, day: str) -> u64 {
+    for i in 0..lib.Photos.len() { if lib.Photos[i].Date == day { return i } }
+    lib.Photos.len()
+}
+
+fn digest(data: [u8]) -> str {
+    std.enc.hex_str_in(std.crypto.sha256(data), .Upper)
+}
+
+fn in_folder(file: Download, folder: str) -> bool {
+    if !valid_date(file.Date) { return false }
+    let stem = std.path.join(folder, "Luma-${file.Date}")
+    if file.Path == "$stem.jpg" { return true }
+    let suffix = file.Path.strip_prefix("$stem-") ?? ""
+    let id = suffix.strip_suffix(".jpg") ?? ""
+    if id.len() == 0 || id.len() > 32 { return false }
+    for c in std.bytes.of_str(id) {
+        if std.enc.hex_nibble(c) is .None { return false }
+    }
+    true
+}
+
+fn intact(file: Download) -> bool needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat(file.Path) catch { _ => return false }
+    if stat.len > 25165824 { return false }
+    let data = std.sys.Fs.read(file.Path) catch { _ => return false }
+    digest(data) == file.Digest
+}
+
+fn existing(lib: Library, date: str) -> str needs { std.sys.Fs } {
+    for file in lib.Downloads {
+        if file.Date == date && in_folder(file, lib.Folder) && intact(file) { return file.Path.clone() }
+    }
+    ""
+}
+
+fn store(mut lib: Library, day: str, data: [u8], archive: bool, stamp: std.time.Timestamp) -> str
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !valid_date(day) || !valid_jpeg(data) { return "" }
+    std.sys.Fs.make_dir_all(lib.Folder)?
+    let path = std.path.join(lib.Folder, "Luma-$day.jpg")
+    if std.sys.Fs.exists(path)? { path = std.path.join(lib.Folder, "Luma-$day-${stamp.ns}.jpg") }
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    std.sys.Fs.write_all(fd, data) catch { _ => {
+        std.sys.Fs.close(move fd)?
+        std.sys.Fs.remove(path)?
+        return ""
+    } }
+    std.sys.Fs.close(move fd)?
+    lib.Downloads.push(Download { Path: path.clone(), Date: day.clone(), Digest: digest(data),
+        Archive: archive, SavedAt: std.time.format_rfc3339(stamp) })
+    path
+}
+
+fn prune(mut lib: Library, active: str, seconds: i64) needs { std.sys.Fs } {
+    if lib.KeepDays == 0 || lib.KeepDays > 36500 { return }
+    let cutoff = seconds - lib.KeepDays.to_i64() * 86400
+    let i = lib.Downloads.len()
+    loop {
+        if i == 0 { break }
+        i = i - 1
+        let file = lib.Downloads[i].clone()
+        if !in_folder(file, lib.Folder) || file.Path == active { continue }
+        if lib.AppliedPath is .Some(path) { if path == file.Path { continue } }
+        let stamp = std.time.parse_rfc3339(file.SavedAt) catch { _ => continue }
+        if stamp.ns / 1000000000 > cutoff { continue }
+        if std.sys.Fs.exists(file.Path) ?? true {
+            if !intact(file) { continue }
+            std.sys.Fs.remove(file.Path) catch { _ => continue }
+        }
+        let _ = lib.Downloads.remove(i) catch { _ => continue }
+    }
+}
+
+test "retention protects active, edited and unrelated files" {
+    provide { std.sys.MemFs } {
+        let lib = Library { Folder: "album", KeepDays: 7 }
+        let jpg = Vec.filled<u8>(600, 255)
+        jpg[1] = 216
+        jpg[599] = 217
+        let t = std.time.Timestamp { ns: 1700000000000000000 }
+        let old = store(mut lib, "2023-11-11", jpg, false, t)?
+        let active = store(mut lib, "2023-11-12", jpg, false, t)?
+        let edited = store(mut lib, "2023-11-13", jpg, true, t)?
+        let current = store(mut lib, "2023-11-14", jpg, true, t)?
+        lib.AppliedPath = .Some(current.clone())
+        std.sys.write_text(edited, "modified")?
+        let other = std.path.join("album", "Luma-2023-11-10.jpg")
+        std.sys.write_text(other, "personal")?
+        prune(mut lib, active, 1700000000 + 6 * 86400)
+        assert std.sys.Fs.exists(old)?
+        prune(mut lib, active, 1700000000 + 7 * 86400)
+        assert !std.sys.Fs.exists(old)?
+        assert std.sys.Fs.exists(active)?
+        assert std.sys.Fs.exists(current)?
+        assert std.sys.Fs.read_text(edited)? == "modified"
+        assert std.sys.Fs.read_text(other)? == "personal"
+    }
+}
