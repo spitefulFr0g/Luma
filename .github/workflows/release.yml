@@ -1,7 +1,7 @@
 name: Blood for Windows
 on:
   push:
-    branches: [blood]
+    branches: [main]
   workflow_dispatch:
     inputs:
       draft:
@@ -42,7 +42,7 @@ jobs:
 
   draft:
     needs: windows
-    if: inputs.draft && github.ref == 'refs/heads/blood'
+    if: inputs.draft && github.ref == 'refs/heads/main'
     permissions:
       contents: write
     runs-on: ubuntu-latest
