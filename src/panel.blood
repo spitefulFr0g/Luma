@@ -167,13 +167,15 @@ fn receive(mut p: Panel, text: str) {
     let fresh: Vec<str> = Vec.new()
     for photo in state.photos {
         let i = shot_index(p, photo.Date)
-        if i < p.shots.len() { shots.push(p.shots[i].clone()) } else {
+        if i < p.shots.len() { shots.push(Shot { photo: photo.clone(), ..p.shots[i].clone() }) } else {
             shots.push(Shot { photo: photo.clone() })
             fresh.push(photo.Date.clone())
         }
     }
-    for i in p.tray.photos.len()..p.shots.len() {
-        if photo_at(state.photos, p.shots[i].photo.Date) == state.photos.len() { shots.push(p.shots[i].clone()) }
+    for i in 0..p.shots.len() {
+        let day = p.shots[i].photo.Date
+        let wanted = i >= p.tray.photos.len() || photo_at(p.backlog, day) < p.backlog.len()
+        if wanted && photo_at(state.photos, day) == state.photos.len() { shots.push(p.shots[i].clone()) }
     }
     p.shots = move shots
     p.tray = move state
@@ -208,7 +210,7 @@ fn on_act(mut p: Panel, move act: Act) {
         .Refresh => {
             let day = p.selected.clone()
             if day != "" { select(mut p, day) }
-            for i in 0..p.shots.len() {
+            for i in 0..p.tray.photos.len() {
                 if p.shots[i].tile.is_none() { let missing = p.shots[i].photo.Date.clone(); ask(mut p, missing, .Tile) }
             }
             p.out.push("refresh")
@@ -257,7 +259,11 @@ fn look(job: Look, scale: f32, session: u64) -> Made needs { Net, std.sys.Fs } {
     let day = job.photo.Date.clone()
     if job.view == .Month {
         let known = load_month(job.folder, day)
-        if known.len() > 0 { return Made { day, view: .Month, local: true, photos: move known } }
+        if known.len() > 0 {
+            // Tiles load in order, so the last one shows that they were all saved.
+            let last = thumb_path(job.folder, known[known.len() - 1].Date, .Small)
+            return Made { day, view: .Month, local: std.sys.Fs.exists(last) ?? false, photos: move known }
+        }
         let reply = get(month_url(day), 4194304, 15000, session)
         let photos = parse_month(reply.body) ?? Vec.new()
         save_month(job.folder, day, photos)
@@ -506,4 +512,10 @@ test "any month opens, and a picked photo can be set after leaving it" {
     assert p.selected == "2012-03-02"
     on_act(mut p, .Apply)
     assert (std.json.decode<Photo>(p.out[0].strip_prefix("apply:") ?? "")?).Title == "B"
+    // A day that leaves the dock stays in its open month, and newer details win.
+    on_act(mut p, .Month { month: "2026-12" })
+    receive(mut p, r#"{"photos":[{"Date":"2027-01-01","Title":"Next","Location":"","Credit":""}],"today":"2027-01-01"}"#)
+    assert shot_index(p, "2026-12-31") < p.shots.len()
+    receive(mut p, r#"{"photos":[{"Date":"2027-01-01","Title":"Better","Location":"","Credit":"","BingId":"OHR.A"}],"today":"2027-01-01"}"#)
+    assert p.shots[0].photo.Title == "Better" && p.shots[0].photo.BingId == .Some("OHR.A")
 }

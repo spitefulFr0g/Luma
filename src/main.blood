@@ -91,6 +91,7 @@ fn run_tray(quiet: bool) -> u8 needs { Os, Net, std.sys.Fs, std.sys.Clock, std.t
         while !app.quit {
             for event in take_events(window) { handle(mut app, event) }
             while done.try_recv() is .Ok(result) { completed(mut app, move result) }
+            if app.quit { break }
             let jobs = std.mem.take(mut app.jobs)
             for job in move jobs {
                 // One core has no slot for the worker while this thread waits.
@@ -321,6 +322,11 @@ fn install(mut app: App, version: str, setup: [u8]) needs { Os, Net, std.sys.Fs,
     } }
     let _ = Net.post(app.panel, 0x10, 0, 0)
     if app.child.process != 0 { let _ = Os.wait_for(app.child.process, 3000) }
+    // An open folder dialog keeps the program file in use.
+    if running(app.child) || running(app.picker) {
+        finish(mut app, "Close the folder window, then update again.")
+        return
+    }
     let _ = Os.close(app.lock)
     if run_setup(path) { app.quit = true; return }
     app.lock = Os.mutex(0, 0, wide("Local\\Luma.Bing.Wallpapers"))
@@ -362,8 +368,10 @@ fn completed(mut app: App, move result: Result) needs { Os, Net, std.sys.Fs, std
         .Check { release } => {
             // Offline, or a release that is still being prepared.
             if release.version == "" { app.check = now().seconds + 900; return }
+            let shown = app.release.version.clone()
             app.release = if newer(release.version, VERSION) { release } else { Release {} }
-            update(mut app)
+            // Telling the panel brings it to the front, so only do it for news.
+            if app.release.version != shown { update(mut app) }
         }
         .Update { version, setup } => {
             if setup.len() == 0 { finish(mut app, "Could not download the update. Try again later."); return }
