@@ -41,6 +41,7 @@ struct Panel {
     missing: bool = false
     tiles: Vec<Look> = Vec.new()
     flying: u64 = 0
+    room: u64 = 3
     unused: Vec<ui.ImageId> = Vec.new()
     logo: ui.ImageId = ui.ImageId.none()
     time: str = "08:00"
@@ -66,6 +67,7 @@ struct Made {
     backlog: bool = false
     photos: Vec<Photo> = Vec.new()
     failed: bool = false
+    local: bool = false
 }
 
 fn shot_index(p: Panel, day: str) -> u64 {
@@ -88,9 +90,10 @@ priv fn ask(mut p: Panel, day: str, view: View) {
 }
 
 // Hand out a few backlog tiles at a time, so another month or a preview does
-// not wait behind a whole page of downloads.
+// not wait behind a whole page of downloads. A month opened before has its tiles
+// saved, so they can all go at once.
 fn next_tiles(mut p: Panel) {
-    while p.flying < 3 && p.tiles.len() > 0 {
+    while p.flying < p.room && p.tiles.len() > 0 {
         let job = p.tiles.remove(0) catch { std.NotFound {} => return }
         p.jobs.push(job)
         p.flying = p.flying + 1
@@ -254,7 +257,7 @@ fn look(job: Look, scale: f32, session: u64) -> Made needs { Net, std.sys.Fs } {
     let day = job.photo.Date.clone()
     if job.view == .Month {
         let known = load_month(job.folder, day)
-        if known.len() > 0 { return Made { day, view: .Month, photos: move known } }
+        if known.len() > 0 { return Made { day, view: .Month, local: true, photos: move known } }
         let reply = get(month_url(day), 4194304, 15000, session)
         let photos = parse_month(reply.body) ?? Vec.new()
         save_month(job.folder, day, photos)
@@ -267,6 +270,7 @@ fn look(job: Look, scale: f32, session: u64) -> Made needs { Net, std.sys.Fs } {
         data = load_thumb(job.folder, day, .Archive)
         archive = data.len() > 0
     }
+    let local = data.len() > 0
     if data.len() == 0 && job.view != .Rough {
         // A photo that was already downloaded needs no request.
         let own = if job.file != "" { std.sys.Fs.read(job.file) ?? Vec.new() } else { Vec.new() }
@@ -282,7 +286,7 @@ fn look(job: Look, scale: f32, session: u64) -> Made needs { Net, std.sys.Fs } {
     let h = (PANEL_H * scale).to_u32()
     let .Some(picture) = decode(data, if job.view == .Tile { (120.0 * scale).to_u32() } else { w }) else { return Made { day, view: job.view, backlog: job.backlog } }
     if job.view == .Tile {
-        return Made { day, view: .Tile, backlog: job.backlog, main: cover(picture, (TILE_W * scale).to_u32(), (TILE_H * scale).to_u32()) }
+        return Made { day, view: .Tile, backlog: job.backlog, local, main: cover(picture, (TILE_W * scale).to_u32(), (TILE_H * scale).to_u32()) }
     }
     Made { day, view: job.view, main: backdrop(picture, w, h), wide: contain(picture, w, h), archive, backlog: job.backlog }
 }
@@ -312,10 +316,11 @@ fn made(mut p: Panel, mut r: ui.app.Runner<Win, Act>, m: Made, scale: f32) needs
         if m.day != p.month { return }
         p.loading = false
         p.missing = m.failed
+        p.room = if m.local { 31 } else { 3 }
         fill_month(mut p, m.photos.clone())
         return
     }
-    if m.view == .Tile && m.backlog { p.flying = p.flying - 1 }
+    if m.view == .Tile && m.backlog { p.flying = p.flying - 1; if !m.local { p.room = 3 } }
     let i = shot_index(p, m.day)
     if i == p.shots.len() { return }
     if m.view != .Tile && i >= p.tray.photos.len() && m.day != p.selected { return }
@@ -371,6 +376,10 @@ fn run_panel(tray: u64) -> u8 needs { Os, Net, std.sys.Fs, std.tasks.Tasks, Com,
             let _ = Os.dispatch(msg)
             for event in take_events(link) { if event.kind == .Text { receive(mut p, event.text) } }
         }
+        // Pictures still being made. The UI can use up a worker's wake message
+        // while it draws, so a timer looks again until they have all arrived.
+        let pending = p.jobs.len()
+        let ticking = false
         for job in move p.jobs { let _ = work.try_send(move job) }
         p.jobs = Vec.new()
         let r = ui.app.Runner.open<Win, Act>()
@@ -397,7 +406,7 @@ fn run_panel(tray: u64) -> u8 needs { Os, Net, std.sys.Fs, std.tasks.Tasks, Com,
                 if event.kind == .Text { receive(mut p, event.text); changed = true; let _ = Os.foreground(window) }
             }
             if r.is_open(.Panel) {
-                while done.try_recv() is .Ok(result) { made(mut p, mut r, result, scale); changed = true }
+                while done.try_recv() is .Ok(result) { made(mut p, mut r, result, scale); changed = true; pending = pending - 1 }
             }
             if p.move_x != 0.0 || p.move_y != 0.0 {
                 let (dx, dy) = (p.move_x, p.move_y)
@@ -415,6 +424,11 @@ fn run_panel(tray: u64) -> u8 needs { Os, Net, std.sys.Fs, std.tasks.Tasks, Com,
             for line in move p.out { if !tell(tray, link, line) { p.close = true } }
             p.out = Vec.new()
             next_tiles(mut p)
+            pending = pending + p.jobs.len()
+            if (pending > 0) != ticking {
+                ticking = pending > 0
+                let _ = if ticking { Os.timer(link, 1, 50, 0) } else { Os.stop_timer(link, 1).to_u64() }
+            }
             for job in move p.jobs { let _ = work.try_send(move job) }
             p.jobs = Vec.new()
             if p.unused.len() > 0 && r.is_open(.Panel) {

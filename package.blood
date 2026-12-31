@@ -22,7 +22,7 @@ Package {
             "DwmSetWindowAttribute", "ExitProcess", "FindResourceW", "FindWindowW", "GetActiveWindow", "GetCursorPos",
             "GetDpiForMonitor", "GetExitCodeProcess", "GetLastError", "GetMessageW", "GetModuleFileNameW",
             "GetModuleHandleW", "GetMonitorInfoW", "GetPropW", "GetSystemMetrics", "GetWindowThreadProcessId",
-            "GlobalAlloc", "GlobalFree", "IsWindow", "LoadImageW", "LoadResource", "LockResource", "LookupIconIdFromDirectoryEx", "MessageBoxW",
+            "GlobalAlloc", "GlobalFree", "IsWindow", "KillTimer", "LoadImageW", "LoadResource", "LockResource", "LookupIconIdFromDirectoryEx", "MessageBoxW",
             "MonitorFromPoint", "PostMessageW", "RegDeleteKeyValueW", "RegGetValueW", "RegSetKeyValueW",
             "RegisterClassExW", "RegisterWindowMessageW", "RemovePropW", "RtlMoveMemory", "SHGetFolderPathW",
             "SendMessageW", "SetEnvironmentVariableW", "SetForegroundWindow", "SetProcessDpiAwarenessContext", "SetPropW",
