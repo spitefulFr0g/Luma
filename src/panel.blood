@@ -5,12 +5,13 @@ namespace luma
 enum Win { Panel }
 
 @derive(Copy, Eq)
-enum Layer { Main, Full, Settings }
+enum Layer { Main, Full, Settings, Backlog }
 
 enum Act {
-    Close, Back, Older, Newer, Refresh, Apply, Daily, Startup, Folder, Browse
+    Close, Back, Older, Newer, Refresh, Apply, Daily, Startup, Folder, Browse, Update
     Show { layer: Layer }
-    Select { at: u64 }
+    Select { day: str }
+    Month { month: str }
     Schedule { mode: str }
     Keep { days: u64 }
     Time { text: str }
@@ -18,7 +19,7 @@ enum Act {
 }
 
 struct Shot {
-    day: str
+    photo: Photo
     scene: ui.ImageId = ui.ImageId.none()
     wide: ui.ImageId = ui.ImageId.none()
     size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
@@ -32,7 +33,16 @@ struct Panel {
     tray: PanelState = PanelState {}
     layer: Layer = .Main
     selected: str = ""
+    // The listed photos in order, then any opened from the backlog.
     shots: Vec<Shot> = Vec.new()
+    month: str = ""
+    backlog: Vec<Photo> = Vec.new()
+    loading: bool = false
+    missing: bool = false
+    tiles: Vec<Look> = Vec.new()
+    flying: u64 = 0
+    room: u64 = 3
+    unused: Vec<ui.ImageId> = Vec.new()
     logo: ui.ImageId = ui.ImageId.none()
     time: str = "08:00"
     editing: bool = false
@@ -46,25 +56,93 @@ struct Panel {
 
 // Pictures are read, downloaded and resized by workers.
 @derive(Copy, Eq)
-enum View { Tile, Rough, Sharp }
-struct Look { photo: Photo, view: View, folder: str }
+enum View { Tile, Rough, Sharp, Month }
+struct Look { photo: Photo, view: View, folder: str, backlog: bool = false, file: str = "" }
 struct Made {
     day: str
     view: View
     main: Option<image.Image> = .None
     wide: Option<image.Image> = .None
     archive: bool = false
+    backlog: bool = false
+    photos: Vec<Photo> = Vec.new()
+    failed: bool = false
+    local: bool = false
 }
 
 fn shot_index(p: Panel, day: str) -> u64 {
-    for i in 0..p.shots.len() { if p.shots[i].day == day { return i } }
+    for i in 0..p.shots.len() { if p.shots[i].photo.Date == day { return i } }
     p.shots.len()
 }
 
+// Where the photo was downloaded to, or nothing.
+fn saved_path(p: Panel, day: str) -> str {
+    for s in p.tray.saved { if s.day == day { return s.path.clone() } }
+    ""
+}
+
 priv fn ask(mut p: Panel, day: str, view: View) {
-    let i = photo_at(p.tray.photos, day)
-    if i == p.tray.photos.len() { return }
-    p.jobs.push(Look { photo: p.tray.photos[i].clone(), view, folder: p.tray.thumbs.clone() })
+    let i = shot_index(p, day)
+    if i == p.shots.len() { return }
+    let backlog = i >= p.tray.photos.len()
+    let job = Look { photo: p.shots[i].photo.clone(), view, folder: p.tray.thumbs.clone(), backlog, file: saved_path(p, day) }
+    if backlog && view == .Tile { p.tiles.push(job) } else { p.jobs.push(job) }
+}
+
+// Hand out a few backlog tiles at a time, so another month or a preview does
+// not wait behind a whole page of downloads. A month opened before has its tiles
+// saved, so they can all go at once.
+fn next_tiles(mut p: Panel) {
+    while p.flying < p.room && p.tiles.len() > 0 {
+        let job = p.tiles.remove(0) catch { std.NotFound {} => return }
+        p.jobs.push(job)
+        p.flying = p.flying + 1
+    }
+}
+
+// Let go of the large pictures of a photo that is not in the dock.
+priv fn drop_scene(mut p: Panel, day: str) {
+    let i = shot_index(p, day)
+    if i < p.tray.photos.len() || i == p.shots.len() { return }
+    p.unused.push(p.shots[i].scene)
+    p.unused.push(p.shots[i].wide)
+    p.shots[i].scene = ui.ImageId.none()
+    p.shots[i].wide = ui.ImageId.none()
+    p.shots[i].sharp = false
+}
+
+fn open_month(mut p: Panel, month: str) {
+    let kept: Vec<Shot> = Vec.new()
+    for i in 0..p.shots.len() {
+        if i < p.tray.photos.len() || p.shots[i].photo.Date == p.selected { kept.push(p.shots[i].clone()) }
+        else { p.unused.push(p.shots[i].tile) }
+    }
+    p.shots = move kept
+    p.month = month.clone()
+    p.tiles = Vec.new()
+    p.backlog = Vec.new()
+    p.loading = true
+    p.missing = false
+    fill_month(mut p, Vec.new())
+    p.jobs.push(Look { photo: Photo { Date: month.clone(), Title: "", Location: "", Credit: "" }, view: .Month, folder: p.tray.thumbs.clone() })
+}
+
+// Show the archive's month, with any newer days that only Bing lists so far.
+fn fill_month(mut p: Panel, move photos: Vec<Photo>) {
+    p.backlog = move photos
+    for photo in p.tray.photos {
+        if !photo.Date.starts_with(p.month) { continue }
+        let i = photo_at(p.backlog, photo.Date)
+        if i < p.backlog.len() { p.backlog[i] = photo.clone() }
+        else { p.backlog.insert_top_k(photo.clone(), 31, { a, b => a.Date > b.Date }) }
+    }
+    let fresh: Vec<str> = Vec.new()
+    for photo in p.backlog {
+        if shot_index(p, photo.Date) < p.shots.len() { continue }
+        p.shots.push(Shot { photo: photo.clone() })
+        fresh.push(photo.Date.clone())
+    }
+    for day in fresh { ask(mut p, day, .Tile) }
 }
 
 fn photo_at(photos: Vec<Photo>, day: str) -> u64 {
@@ -73,6 +151,7 @@ fn photo_at(photos: Vec<Photo>, day: str) -> u64 {
 }
 
 fn select(mut p: Panel, day: str) {
+    if p.selected != day { let last = p.selected.clone(); drop_scene(mut p, last) }
     p.selected = day.clone()
     let i = shot_index(p, day)
     if i == p.shots.len() || p.shots[i].sharp { return }
@@ -88,15 +167,20 @@ fn receive(mut p: Panel, text: str) {
     let fresh: Vec<str> = Vec.new()
     for photo in state.photos {
         let i = shot_index(p, photo.Date)
-        if i < p.shots.len() { shots.push(p.shots[i].clone()) } else {
-            shots.push(Shot { day: photo.Date.clone() })
+        if i < p.shots.len() { shots.push(Shot { photo: photo.clone(), ..p.shots[i].clone() }) } else {
+            shots.push(Shot { photo: photo.clone() })
             fresh.push(photo.Date.clone())
         }
+    }
+    for i in 0..p.shots.len() {
+        let day = p.shots[i].photo.Date
+        let wanted = i >= p.tray.photos.len() || photo_at(p.backlog, day) < p.backlog.len()
+        if wanted && photo_at(state.photos, day) == state.photos.len() { shots.push(p.shots[i].clone()) }
     }
     p.shots = move shots
     p.tray = move state
     if !p.editing { p.time = p.tray.time.clone() }
-    if photo_at(p.tray.photos, p.selected) == p.tray.photos.len() {
+    if shot_index(p, p.selected) == p.shots.len() {
         p.selected = ""
         if p.tray.photos.len() > 0 { let day = p.tray.photos[0].Date.clone(); select(mut p, day) }
     }
@@ -107,10 +191,13 @@ fn receive(mut p: Panel, text: str) {
     if p.tray.choose { p.choose = true }
 }
 
-fn step(mut p: Panel, by: u64) {
-    let n = p.tray.photos.len()
+fn step(mut p: Panel, older: u64, newer: u64) {
+    // Stay in the month that an older photo was picked from.
+    let listed = photo_at(p.tray.photos, p.selected) < p.tray.photos.len()
+    let photos = if listed { p.tray.photos.clone() } else { p.backlog.clone() }
+    let n = photos.len()
     if n == 0 { return }
-    let day = p.tray.photos[(photo_at(p.tray.photos, p.selected) + by) % n].Date.clone()
+    let day = photos[(photo_at(photos, p.selected) + older + newer * (n - 1)) % n].Date.clone()
     select(mut p, day)
 }
 
@@ -118,23 +205,36 @@ fn on_act(mut p: Panel, move act: Act) {
     match move act {
         .Close => p.close = true
         .Back => { if p.layer == .Main { p.close = true } else { p.layer = .Main; p.editing = false } }
-        .Older => step(mut p, 1)
-        .Newer => step(mut p, std.num.max(p.tray.photos.len(), 1u64) - 1)
+        .Older => step(mut p, 1, 0)
+        .Newer => step(mut p, 0, 1)
         .Refresh => {
             let day = p.selected.clone()
             if day != "" { select(mut p, day) }
-            for i in 0..p.shots.len() {
-                if p.shots[i].tile.is_none() { let missing = p.shots[i].day.clone(); ask(mut p, missing, .Tile) }
+            for i in 0..p.tray.photos.len() {
+                if p.shots[i].tile.is_none() { let missing = p.shots[i].photo.Date.clone(); ask(mut p, missing, .Tile) }
             }
             p.out.push("refresh")
         }
-        .Apply => p.out.push("apply:${p.selected}")
+        .Apply => {
+            let i = shot_index(p, p.selected)
+            if i < p.shots.len() { p.out.push("apply:${std.json.encode(p.shots[i].photo)}") }
+        }
+        .Update => p.out.push("update")
         .Daily => p.out.push("daily")
         .Startup => p.out.push("startup")
         .Folder => p.out.push("folder")
         .Browse => p.choose = true
-        .Show { layer } => { p.layer = layer; p.editing = false }
-        .Select { at } => { if at < p.shots.len() { let day = p.shots[at].day.clone(); select(mut p, day) } }
+        .Show { layer } => {
+            p.layer = layer
+            p.editing = false
+            // Return to the month last looked at, or start with this one.
+            if layer == .Backlog && (p.month == "" || p.missing) {
+                let month = if p.month != "" { p.month.clone() } else { month_name(this_year(p), this_month(p)) }
+                open_month(mut p, month)
+            }
+        }
+        .Select { day } => { p.layer = .Main; select(mut p, day) }
+        .Month { month } => open_month(mut p, month)
         .Schedule { mode } => p.out.push(if mode == "time" { "time:${p.tray.time}" } else { "schedule:$mode" })
         .Keep { days } => p.out.push("keep:$days")
         .Time { text } => {
@@ -146,16 +246,42 @@ fn on_act(mut p: Panel, move act: Act) {
     }
 }
 
-fn look(job: Look, scale: f32) -> Made needs { Net, std.sys.Fs } {
+fn this_year(p: Panel) -> u64 { std.num.parse_u64(p.tray.today.split("-")[0]) ?? FIRST_YEAR }
+
+fn this_month(p: Panel) -> u64 {
+    let parts = p.tray.today.split("-")
+    if parts.len() == 3 { std.num.parse_u64(parts[1]) ?? 1 } else { 1 }
+}
+
+fn month_name(year: u64, month: u64) -> str { if month < 10 { "$year-0$month" } else { "$year-$month" } }
+
+fn look(job: Look, scale: f32, session: u64) -> Made needs { Net, std.sys.Fs } {
     let day = job.photo.Date.clone()
+    if job.view == .Month {
+        let known = load_month(job.folder, day)
+        if known.len() > 0 {
+            // Tiles load in order, so the last one shows that they were all saved.
+            let last = thumb_path(job.folder, known[known.len() - 1].Date, .Small)
+            return Made { day, view: .Month, local: std.sys.Fs.exists(last) ?? false, photos: move known }
+        }
+        let reply = get(month_url(day), 4194304, 15000, session)
+        let photos = parse_month(reply.body) ?? Vec.new()
+        save_month(job.folder, day, photos)
+        // A month that has only just begun may not be in the archive yet.
+        return Made { day, view: .Month, failed: photos.len() == 0 && reply.status != 404, photos: move photos }
+    }
     let archive = false
     let data = load_thumb(job.folder, day, if job.view == .Sharp { .Large } else { .Small })
     if data.len() == 0 && job.view == .Sharp {
         data = load_thumb(job.folder, day, .Archive)
         archive = data.len() > 0
     }
+    let local = data.len() > 0
     if data.len() == 0 && job.view != .Rough {
-        let got = fetch_photo(job.photo, if job.view == .Sharp { .Screen } else { .Tile })
+        // A photo that was already downloaded needs no request.
+        let own = if job.file != "" { std.sys.Fs.read(job.file) ?? Vec.new() } else { Vec.new() }
+        let got = if usable(own) { Fetched { data: move own } }
+            else { fetch_photo(job.photo, if job.view == .Sharp { .Screen } else { .Tile }, session) }
         if decode(got.data, 1440) is .Some(picture) {
             data = reduce(picture, if job.view == .Sharp { 1440 } else { 400 })
             archive = got.archive && job.view == .Sharp
@@ -164,18 +290,19 @@ fn look(job: Look, scale: f32) -> Made needs { Net, std.sys.Fs } {
     }
     let w = (PANEL_W * scale).to_u32()
     let h = (PANEL_H * scale).to_u32()
-    let .Some(picture) = decode(data, if job.view == .Tile { (120.0 * scale).to_u32() } else { w }) else { return Made { day, view: job.view } }
+    let .Some(picture) = decode(data, if job.view == .Tile { (120.0 * scale).to_u32() } else { w }) else { return Made { day, view: job.view, backlog: job.backlog } }
     if job.view == .Tile {
-        return Made { day, view: .Tile, main: cover(picture, (TILE_W * scale).to_u32(), (TILE_H * scale).to_u32()) }
+        return Made { day, view: .Tile, backlog: job.backlog, local, main: cover(picture, (TILE_W * scale).to_u32(), (TILE_H * scale).to_u32()) }
     }
-    Made { day, view: job.view, main: backdrop(picture, w, h), wide: contain(picture, w, h), archive }
+    Made { day, view: job.view, main: backdrop(picture, w, h), wide: contain(picture, w, h), archive, backlog: job.backlog }
 }
 
 fn look_loop(work: std.sync.Channel<Look>, done: std.sync.Channel<Made>, window: u64, scale: f32)
     needs { Net, std.sys.Fs, std.tasks.Tasks } {
+    let session = new_session()
     loop {
         let job = work.recv() catch { _ => return }
-        let _ = done.try_send(look(job, scale))
+        let _ = done.try_send(look(job, scale, session))
         let _ = Net.post(window, WAKE_EVENT, 0, 0)
     }
 }
@@ -191,8 +318,18 @@ priv fn upload(mut r: ui.app.Runner<Win, Act>, old: ui.ImageId, picture: Option<
 }
 
 fn made(mut p: Panel, mut r: ui.app.Runner<Win, Act>, m: Made, scale: f32) needs { ui.WindowHost } {
+    if m.view == .Month {
+        if m.day != p.month { return }
+        p.loading = false
+        p.missing = m.failed
+        p.room = if m.local { 31 } else { 3 }
+        fill_month(mut p, m.photos.clone())
+        return
+    }
+    if m.view == .Tile && m.backlog { p.flying = p.flying - 1; if !m.local { p.room = 3 } }
     let i = shot_index(p, m.day)
     if i == p.shots.len() { return }
+    if m.view != .Tile && i >= p.tray.photos.len() && m.day != p.selected { return }
     if m.view == .Tile { p.shots[i].tile = upload(mut r, p.shots[i].tile, m.main); return }
     if m.main is .None { if m.view == .Sharp { p.shots[i].failed = true }; return }
     if p.shots[i].sharp { return }
@@ -205,9 +342,8 @@ fn made(mut p: Panel, mut r: ui.app.Runner<Win, Act>, m: Made, scale: f32) needs
 
 fn panel_title(p: Panel) -> str {
     let i = shot_index(p, p.selected)
-    let at = photo_at(p.tray.photos, p.selected)
-    if i == p.shots.len() || at == p.tray.photos.len() || !p.shots[i].sharp { return "Luma" }
-    "Luma - ${photo_title(p.tray.photos[at])}"
+    if i == p.shots.len() || !p.shots[i].sharp { return "Luma" }
+    "Luma - ${photo_title(p.shots[i].photo)}"
 }
 
 fn photo_title(photo: Photo) -> str { if photo.Title == "" { "Bing daily wallpaper" } else { photo.Title.clone() } }
@@ -246,13 +382,17 @@ fn run_panel(tray: u64) -> u8 needs { Os, Net, std.sys.Fs, std.tasks.Tasks, Com,
             let _ = Os.dispatch(msg)
             for event in take_events(link) { if event.kind == .Text { receive(mut p, event.text) } }
         }
+        // Pictures still being made. The UI can use up a worker's wake message
+        // while it draws, so a timer looks again until they have all arrived.
+        let pending = p.jobs.len()
+        let ticking = false
         for job in move p.jobs { let _ = work.try_send(move job) }
         p.jobs = Vec.new()
         let r = ui.app.Runner.open<Win, Act>()
         r.set_quit_policy(.Explicit)
         let window: u64 = 0
         while r.next(mut p, { p, mut sh =>
-            sh.window_with(.Panel, panel_title(p), ui.app.WindowSpec { capacity: 512, kind: .FloatingPanel {
+            sh.window_with(.Panel, panel_title(p), ui.app.WindowSpec { capacity: 1024, kind: .FloatingPanel {
                 size: ui.Size { w: PANEL_W, h: PANEL_H }, origin: .Some(origin), focus: .Activating } })
             sh.on_close(.Close)
         }, draw_panel, { mut p, move act, mut _c => on_act(mut p, move act) }) {
@@ -272,7 +412,7 @@ fn run_panel(tray: u64) -> u8 needs { Os, Net, std.sys.Fs, std.tasks.Tasks, Com,
                 if event.kind == .Text { receive(mut p, event.text); changed = true; let _ = Os.foreground(window) }
             }
             if r.is_open(.Panel) {
-                while done.try_recv() is .Ok(result) { made(mut p, mut r, result, scale); changed = true }
+                while done.try_recv() is .Ok(result) { made(mut p, mut r, result, scale); changed = true; pending = pending - 1 }
             }
             if p.move_x != 0.0 || p.move_y != 0.0 {
                 let (dx, dy) = (p.move_x, p.move_y)
@@ -289,8 +429,18 @@ fn run_panel(tray: u64) -> u8 needs { Os, Net, std.sys.Fs, std.tasks.Tasks, Com,
             }
             for line in move p.out { if !tell(tray, link, line) { p.close = true } }
             p.out = Vec.new()
+            next_tiles(mut p)
+            pending = pending + p.jobs.len()
+            if (pending > 0) != ticking {
+                ticking = pending > 0
+                let _ = if ticking { Os.timer(link, 1, 50, 0) } else { Os.stop_timer(link, 1).to_u64() }
+            }
             for job in move p.jobs { let _ = work.try_send(move job) }
             p.jobs = Vec.new()
+            if p.unused.len() > 0 && r.is_open(.Panel) {
+                let unused = std.mem.take(mut p.unused)
+                r.with_window(.Panel) { mut w => for id in unused { w.release_image(id) } }
+            }
             // Ending the process returns everything the panel used.
             if p.close || Os.exists(tray) == 0 { Os.exit(0) }
             if changed { r.invalidate(.Panel) }
@@ -322,7 +472,9 @@ test "panel actions become tray commands" {
     on_act(mut p, .Time { text: "7:3" })
     on_act(mut p, .Time { text: "07:30" })
     on_act(mut p, .Keep { days: 0 })
-    assert p.out == ["apply:2026-01-01", "time:07:30", "keep:0"]
+    assert p.out.len() == 3
+    assert (std.json.decode<Photo>(p.out[0].strip_prefix("apply:") ?? "")?).Date == "2026-01-01"
+    assert p.out[1] == "time:07:30" && p.out[2] == "keep:0"
     receive(mut p, r#"{"photos":[{"Date":"2026-01-03","Title":"C","Location":"","Credit":""}],"today":"2026-01-03","settings":true}"#)
     assert p.selected == "2026-01-03"
     assert p.time == "07:30"
@@ -331,4 +483,39 @@ test "panel actions become tray commands" {
     assert p.layer == .Main && !p.close
     on_act(mut p, .Back)
     assert p.close
+}
+
+test "any month opens, and a picked photo can be set after leaving it" {
+    let p = Panel {}
+    receive(mut p, r#"{"photos":[{"Date":"2026-12-31","Title":"New","Location":"","Credit":""}],"today":"2026-12-31","thumbs":"t"}"#)
+    p.jobs = Vec.new()
+    on_act(mut p, .Show { layer: .Backlog })
+    assert p.month == "2026-12" && p.loading
+    // Today's photo shows before the archive has it.
+    assert p.backlog.len() == 1 && p.shots.len() == 1
+    on_act(mut p, .Month { month: "2012-03" })
+    assert p.backlog.len() == 0
+    fill_month(mut p, parse_month(r#"[{"date":"2012-03-01","title":"A"},{"date":"2012-03-02","title":"B"},{"date":"2012-03-03","title":"C"},{"date":"2012-03-04","title":"D"}]"#)?)
+    assert p.shots.len() == 5 && p.tiles.len() == 4
+    p.jobs = Vec.new()
+    next_tiles(mut p)
+    assert p.jobs.len() == 3 && p.tiles.len() == 1
+    on_act(mut p, .Select { day: "2012-03-02" })
+    assert p.layer == .Main && p.selected == "2012-03-02"
+    on_act(mut p, .Older)
+    assert p.selected == "2012-03-01"
+    on_act(mut p, .Newer)
+    on_act(mut p, .Month { month: "2013-01" })
+    assert p.tiles.len() == 0 && p.shots.len() == 2
+    // A new state from the tray keeps the picked photo.
+    receive(mut p, r#"{"photos":[{"Date":"2026-12-31","Title":"New","Location":"","Credit":""}],"today":"2026-12-31"}"#)
+    assert p.selected == "2012-03-02"
+    on_act(mut p, .Apply)
+    assert (std.json.decode<Photo>(p.out[0].strip_prefix("apply:") ?? "")?).Title == "B"
+    // A day that leaves the dock stays in its open month, and newer details win.
+    on_act(mut p, .Month { month: "2026-12" })
+    receive(mut p, r#"{"photos":[{"Date":"2027-01-01","Title":"Next","Location":"","Credit":""}],"today":"2027-01-01"}"#)
+    assert shot_index(p, "2026-12-31") < p.shots.len()
+    receive(mut p, r#"{"photos":[{"Date":"2027-01-01","Title":"Better","Location":"","Credit":"","BingId":"OHR.A"}],"today":"2027-01-01"}"#)
+    assert p.shots[0].photo.Title == "Better" && p.shots[0].photo.BingId == .Some("OHR.A")
 }

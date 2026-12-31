@@ -1,0 +1,64 @@
+namespace luma
+
+// Finding, checking and starting a newer version of Luma.
+// Installer/Build.ps1 checks that this matches package.blood.
+const VERSION: str = "0.2.1"
+const RELEASES: str = "https://github.com/spitefulFr0g/Luma/releases"
+
+struct Release { version: str = "", digest: str = "" }
+
+priv fn numbers(version: str) -> Vec<u64> {
+    let out: Vec<u64> = Vec.new()
+    for part in version.split(".") {
+        out.push(std.num.parse_u64(part) catch { _ => return Vec.new() })
+    }
+    if out.len() == 3 { out } else { Vec.new() }
+}
+
+fn newer(version: str, than: str) -> bool {
+    let a = numbers(version)
+    let b = numbers(than)
+    if a.len() != 3 || b.len() != 3 { return false }
+    for i in 0..3u64 { if a[i] != b[i] { return a[i] > b[i] } }
+    false
+}
+
+fn setup_name(version: str) -> str { "Luma-v$version-Setup-x64.exe" }
+
+// Each release lists its files and their hashes, so this names the newest
+// installer and proves the download at once.
+fn parse_release(sums: str) -> Release {
+    for line in sums.lines() {
+        let parts = line.trim().splitn("  ", 2)
+        if parts.len() != 2 || parts[0].len() != 64 { continue }
+        let version = (parts[1].strip_prefix("Luma-v") ?? "").strip_suffix("-Setup-x64.exe") ?? ""
+        if numbers(version).len() == 3 { return Release { version, digest: parts[0].upper() } }
+    }
+    Release {}
+}
+
+fn fetch_release() -> Release needs { Net } {
+    let reply = get("$RELEASES/latest/download/SHA256SUMS.txt", 65536, 10000)
+    parse_release(std.bytes.to_str(reply.body) ?? "")
+}
+
+// The installer, or nothing when it is not the listed file.
+fn fetch_setup(release: Release) -> Vec<u8> needs { Net } {
+    let reply = get("$RELEASES/download/v${release.version}/${setup_name(release.version)}", 67108864, 30000)
+    if digest(reply.body) == release.digest { move reply.body } else { Vec.new() }
+}
+
+test "only a newer release with a listed installer is offered" {
+    assert newer("0.3.0", "0.2.9")
+    assert newer("0.10.0", "0.9.0")
+    assert !newer("0.3.0", "0.3.0")
+    assert !newer("0.2.9", "0.3.0")
+    assert !newer("", "0.3.0")
+    assert !newer("1.0", "0.3.0")
+    let hash = "a".repeat(64)
+    let good = parse_release("$hash  Luma-v0.4.0-win-x64.zip\r\n$hash  Luma-v0.4.0-Setup-x64.exe\r\n")
+    assert good.version == "0.4.0" && good.digest == hash.upper()
+    assert parse_release("abc  Luma-v0.4.0-Setup-x64.exe").version == ""
+    assert parse_release("$hash  Luma-v0.4.0/../x-Setup-x64.exe").version == ""
+    assert parse_release("Not Found").version == ""
+}

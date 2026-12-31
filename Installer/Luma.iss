@@ -83,6 +83,16 @@ begin
   DeleteFile(App + 'Luma.deps.json');
 end;
 
+// An update started inside Luma asks for it to open again, even if Setup fails.
+procedure DeinitializeSetup;
+var
+  Exe: String;
+  Code: Integer;
+begin
+  Exe := ExpandConstant('{param:REOPEN|}');
+  if Exe <> '' then Exec(Exe, '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then RemoveDotNet;

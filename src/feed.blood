@@ -8,6 +8,11 @@ fn feed_url(archive: bool) -> str {
     }
 }
 
+// One small index for each month of the archive, which starts in January 2010.
+const FIRST_YEAR: u64 = 2010
+
+fn month_url(month: str) -> str { "https://bing.npanuhin.me/US-en.${month.replace("-", ".")}.min.json" }
+
 fn valid_id(id: str) -> bool {
     if !id.starts_with("OHR.") || id.len() > 164 || id.len() < 5 { return false }
     for c in std.bytes.of_str(id) {
@@ -70,18 +75,48 @@ fn parse_photo(row: std.json.Cursor, archive: bool) -> Option<Photo> {
         Credit: credit, BingId: .Some(id) })
 }
 
-// Use the newest eight distinct dates, independent of the source's ordering.
-fn parse_feed(bytes: [u8], archive: bool) -> Vec<Photo> fails { std.json.Bad } {
+// Whether a month's list is complete, so it never has to be requested again.
+fn month_done(month: str, photos: Vec<Photo>) -> bool {
+    if photos.len() == 0 { return false }
+    for day in ["31", "30", "29", "28"] {
+        if valid_date("$month-$day") { return photos[0].Date == "$month-$day" }
+    }
+    false
+}
+
+// A month of the archive. Its newer photos also name Bing's copy, which comes in
+// small sizes. Older ones have a single description, shown as the title.
+fn parse_month(bytes: [u8]) -> Vec<Photo> fails { std.json.Bad } {
+    let photos = parse_feed(bytes, true, 31)?
+    let rows = std.json.Cursor.new(bytes)
+    loop {
+        let .Some(row) = rows.next_elem()? else { break }
+        let link = field(row, "bing_url").strip_prefix("https://bing.com/th?id=") ?? ""
+        let id = link.strip_suffix("_UHD.jpg") ?? ""
+        let i = photo_at(photos, field(row, "date"))
+        if i < photos.len() && valid_id(id) { photos[i].BingId = .Some(id) }
+    }
+    for i in 0..photos.len() {
+        if photos[i].Title == "" {
+            photos[i].Title = photos[i].Location.clone()
+            photos[i].Location = ""
+        }
+    }
+    photos
+}
+
+// Use the newest distinct dates, independent of the source's ordering.
+fn parse_feed(bytes: [u8], archive: bool, most: u64 = 8) -> Vec<Photo> fails { std.json.Bad } {
     let root = std.json.Cursor.new(bytes)
     let rows = if archive { root } else { root.field("images")? }
     let out: Vec<Photo> = Vec.new()
     loop {
         let .Some(row) = rows.next_elem()? else { break }
         let .Some(photo) = parse_photo(row, archive) else { continue }
-        if out.len() == 8 && photo.Date <= out[7].Date { continue }
+        if out.len() == most && photo.Date <= out[most - 1].Date { continue }
         let duplicate = false
         for old in out { if old.Date == photo.Date { duplicate = true } }
-        if !duplicate { out.insert_top_k(photo, 8, { a, b => a.Date > b.Date }) }
+        if !duplicate { out.insert_top_k(photo, most, { a, b => a.Date > b.Date }) }
     }
     out
 }
@@ -101,4 +136,16 @@ test "Bing feed, archive fallback and safe image hosts" {
     assert image_url(backup[0], .Tile) == "https://bing.npanuhin.me/US/en/2026-01-02.jpg"
     assert !valid_jpeg("Blocked")
     assert !valid_id("OHR.fake&evil")
+}
+
+test "a month of the archive keeps every day and its small copies" {
+    let photos = parse_month(r#"[{"date":"2012-03-01","title":"Daffodils","caption":null,"copyright":"© A","bing_url":null},{"date":"2026-12-31","title":"Big Ben","caption":"Goodbye!","copyright":"© B","bing_url":"https://bing.com/th?id=OHR.London_EN-US815_UHD.jpg"},{"date":"2026-12-30","title":"X","bing_url":"https://bing.com/th?id=../evil_UHD.jpg"}]"#)?
+    assert photos.len() == 3
+    assert photos[0].Title == "Goodbye!" && photos[0].Location == "Big Ben"
+    assert image_url(photos[0], .Tile) == "https://www.bing.com/th?id=OHR.London_EN-US815_400x240.jpg"
+    assert photos[1].BingId is .None
+    assert photos[2].Title == "Daffodils" && photos[2].Location == ""
+    assert image_url(photos[2], .Tile) == "https://bing.npanuhin.me/US/en/2012-03-01.jpg"
+    assert month_done("2026-12", photos) && !month_done("2012-03", photos)
+    assert month_url("2012-03") == "https://bing.npanuhin.me/US-en.2012.03.min.json"
 }

@@ -7,9 +7,14 @@ struct App {
     window: u64
     path: str
     thumbs: str = ""
+    updates: str = ""
+    lock: u64 = 0
     busy: bool = false
     error: str = ""
     offline: bool = false
+    release: Release = Release {}
+    updating: bool = false
+    check: i64 = 0
     child: Child = Child {}
     panel: u64 = 0
     picker: Child = Child {}
@@ -27,10 +32,14 @@ struct App {
 enum Job {
     Feed { kind: str, newest: str }
     Photo { kind: str, photo: Photo }
+    Check
+    Update { release: Release }
 }
 enum Result {
     Feed { kind: str, photos: Vec<Photo> }
     Photo { kind: str, day: str, data: Vec<u8>, archive: bool, large: Vec<u8>, small: Vec<u8> }
+    Check { release: Release }
+    Update { version: str, setup: Vec<u8> }
 }
 
 pub fn main() -> u8 {
@@ -68,7 +77,8 @@ fn run_tray(quiet: bool) -> u8 needs { Os, Net, std.sys.Fs, std.sys.Clock, std.t
             return 1
         } }
     }
-    let app = App { lib, window, path, thumbs: album_path(root, "Thumbnails") }
+    let app = App { lib, window, path, thumbs: album_path(root, "Thumbnails"),
+        updates: album_path(root, "Update"), lock }
     let work = std.sync.Channel.new<Job>(0)
     let done = std.sync.Channel.new<Result>(0)
     scope {
@@ -81,6 +91,7 @@ fn run_tray(quiet: bool) -> u8 needs { Os, Net, std.sys.Fs, std.sys.Clock, std.t
         while !app.quit {
             for event in take_events(window) { handle(mut app, event) }
             while done.try_recv() is .Ok(result) { completed(mut app, move result) }
+            if app.quit { break }
             let jobs = std.mem.take(mut app.jobs)
             for job in move jobs {
                 // One core has no slot for the worker while this thread waits.
@@ -114,6 +125,8 @@ fn work_loop(work: std.sync.Channel<Job>, done: std.sync.Channel<Result>, window
 fn run_job(move job: Job) -> Result needs { Net } {
     match move job {
         .Feed { kind, newest } => .Feed { kind, photos: fetch_feed(newest) }
+        .Check => .Check { release: fetch_release() }
+        .Update { release } => .Update { version: release.version.clone(), setup: fetch_setup(release) }
         .Photo { kind, photo } => {
             let got = fetch_photo(photo, .Full)
             // Shrink a new download now, while nobody is waiting for the panel.
@@ -174,9 +187,26 @@ struct PanelState {
     error: str = ""
     today: str = ""
     archive: bool = false
+    update: str = ""
+    updating: bool = false
+    saved: Vec<Saved> = Vec.new()
 }
 
-fn panel_state(app: App) -> PanelState needs { Os, std.sys.Clock } {
+// A photo that is already in the download folder.
+@derive(std.Json)
+struct Saved { day: str, path: str }
+
+fn saved(lib: Library) -> Vec<Saved> needs { std.sys.Fs } {
+    let out: Vec<Saved> = Vec.new()
+    for file in lib.Downloads {
+        if in_folder(file, lib.Folder) && (std.sys.Fs.exists(file.Path) ?? false) {
+            out.push(Saved { day: file.Date.clone(), path: file.Path.clone() })
+        }
+    }
+    out
+}
+
+fn panel_state(app: App) -> PanelState needs { Os, std.sys.Clock, std.sys.Fs } {
     let current = wallpaper()
     let archive = false
     for d in app.lib.Downloads { if d.Path == current { archive = d.Archive } }
@@ -186,11 +216,12 @@ fn panel_state(app: App) -> PanelState needs { Os, std.sys.Clock } {
         mode: app.lib.Schedule.Mode.clone(), schedule: schedule_label(app.lib),
         startup: startup_enabled(), current: current_day(app.lib, current),
         settings: app.settings, custom: app.custom, choose: app.choose, busy: app.busy, offline: app.offline,
-        error: app.error.clone(), today: now().day, archive
+        error: app.error.clone(), today: now().day, archive,
+        update: app.release.version.clone(), updating: app.updating, saved: saved(app.lib)
     }
 }
 
-fn update(mut app: App, select: str = "") needs { Os, std.sys.Clock } {
+fn update(mut app: App, select: str = "") needs { Os, std.sys.Clock, std.sys.Fs } {
     if app.panel == 0 { return }
     let state = panel_state(app)
     state.select = select.clone()
@@ -200,7 +231,7 @@ fn update(mut app: App, select: str = "") needs { Os, std.sys.Clock } {
     app.choose = false
 }
 
-fn show_panel(mut app: App) needs { Os, std.sys.Clock } {
+fn show_panel(mut app: App) needs { Os, std.sys.Clock, std.sys.Fs } {
     if running(app.child) {
         // While it is still starting, it will ask for the state when ready.
         if app.panel != 0 { let _ = Os.foreground(app.panel); update(mut app) }
@@ -224,6 +255,7 @@ fn reap(mut app: App) needs { Os } {
 
 fn finish(mut app: App, error: str) needs { Os, std.sys.Clock, std.sys.Fs } {
     app.busy = false
+    app.updating = false
     app.error = error.clone()
     if error == "" {
         save(mut app)
@@ -234,7 +266,7 @@ fn finish(mut app: App, error: str) needs { Os, std.sys.Clock, std.sys.Fs } {
     update(mut app)
 }
 
-fn refresh(mut app: App, kind: str) needs { Os, std.sys.Clock } {
+fn refresh(mut app: App, kind: str) needs { Os, std.sys.Clock, std.sys.Fs } {
     app.busy = true
     app.error = ""
     update(mut app)
@@ -248,7 +280,7 @@ fn applied(mut app: App, path: str, kind: str) needs { Os, std.sys.Fs, std.sys.C
         return
     }
     app.lib.AppliedPath = .Some(path.clone())
-    app.lib.LastDaily = .Some(app.lib.Photos[0].Date.clone())
+    if app.lib.Photos.len() > 0 { app.lib.LastDaily = .Some(app.lib.Photos[0].Date.clone()) }
     let moment = now()
     if kind != "apply" { app.last = moment.clone() }
     app.retry = 0
@@ -256,18 +288,55 @@ fn applied(mut app: App, path: str, kind: str) needs { Os, std.sys.Fs, std.sys.C
     finish(mut app, "")
 }
 
-fn apply_photo(mut app: App, day: str, kind: str) needs { Os, std.sys.Fs, std.sys.Clock } {
-    let i = photo_index(app.lib, day)
-    if i == app.lib.Photos.len() { return }
+fn apply_photo(mut app: App, photo: Photo, kind: str) needs { Os, std.sys.Fs, std.sys.Clock } {
     app.busy = true
     app.error = ""
     update(mut app)
-    let path = existing(app.lib, day)
+    let path = existing(app.lib, photo.Date)
     if path != "" { applied(mut app, path, kind); return }
-    app.jobs.push(.Photo { kind: kind.clone(), photo: app.lib.Photos[i].clone() })
+    app.jobs.push(.Photo { kind: kind.clone(), photo: photo.clone() })
 }
 
-fn completed(mut app: App, move result: Result) needs { Os, std.sys.Fs, std.sys.Clock } {
+// An installed copy replaces itself. A portable one only opens the download page.
+fn start_update(mut app: App) needs { Os, std.sys.Fs, std.sys.Clock } {
+    if app.release.version == "" { return }
+    let folder = std.path.parent_in(.Windows, exe_path()) ?? ""
+    if !(std.sys.Fs.exists(album_path(folder, "unins000.exe")) ?? false) {
+        open_folder("$RELEASES/tag/v${app.release.version}")
+        return
+    }
+    app.busy = true
+    app.updating = true
+    app.error = ""
+    update(mut app)
+    app.jobs.push(.Update { release: app.release.clone() })
+}
+
+// Setup needs every copy of Luma closed. It opens Luma again when it ends.
+fn install(mut app: App, version: str, setup: [u8]) needs { Os, Net, std.sys.Fs, std.sys.Clock } {
+    let path = album_path(app.updates, setup_name(version))
+    std.sys.Fs.make_dir_all(app.updates) catch { std.sys.IoError { .. } => {} }
+    std.sys.Fs.write_atomic(path, setup) catch { std.sys.IoError { .. } => {
+        finish(mut app, "Could not save the update. Check your Windows profile folder.")
+        return
+    } }
+    let _ = Net.post(app.panel, 0x10, 0, 0)
+    if app.child.process != 0 { let _ = Os.wait_for(app.child.process, 3000) }
+    // An open folder dialog keeps the program file in use.
+    if running(app.child) || running(app.picker) {
+        // The panel was told to close, so show this from the tray.
+        app.panel = 0
+        finish(mut app, "Close the folder window, then update again.")
+        return
+    }
+    let _ = Os.close(app.lock)
+    if run_setup(path) { app.quit = true; return }
+    app.lock = Os.mutex(0, 0, wide("Local\\Luma.Bing.Wallpapers"))
+    app.panel = 0
+    finish(mut app, "Could not start the update. Try again later.")
+}
+
+fn completed(mut app: App, move result: Result) needs { Os, Net, std.sys.Fs, std.sys.Clock } {
     match move result {
         .Feed { kind, photos } => {
             let before = app.lib.Photos.clone()
@@ -279,8 +348,8 @@ fn completed(mut app: App, move result: Result) needs { Os, std.sys.Fs, std.sys.
             app.offline = false
             drop_thumbs(app.thumbs, before, app.lib)
             if kind == "latest" || (kind == "automatic" && should_apply(app.lib)) {
-                let day = app.lib.Photos[0].Date.clone()
-                apply_photo(mut app, day, if kind == "latest" { "force" } else { "daily" })
+                let photo = app.lib.Photos[0].clone()
+                apply_photo(mut app, photo, if kind == "latest" { "force" } else { "daily" })
                 return
             }
             if kind == "automatic" { app.last = now() }
@@ -288,7 +357,7 @@ fn completed(mut app: App, move result: Result) needs { Os, std.sys.Fs, std.sys.
             finish(mut app, "")
         }
         .Photo { kind, day, data, archive, large, small } => {
-            if data.len() == 0 || photo_index(app.lib, day) == app.lib.Photos.len() {
+            if data.len() == 0 {
                 finish(mut app, "Could not download a valid wallpaper. Try again later.")
                 return
             }
@@ -297,6 +366,18 @@ fn completed(mut app: App, move result: Result) needs { Os, std.sys.Fs, std.sys.
             save_thumb(app.thumbs, day, if archive { .Archive } else { .Large }, large)
             save_thumb(app.thumbs, day, .Small, small)
             applied(mut app, path, kind)
+        }
+        .Check { release } => {
+            // Offline, or a release that is still being prepared.
+            if release.version == "" { app.check = now().seconds + 900; return }
+            let shown = app.release.version.clone()
+            app.release = if newer(release.version, VERSION) { release } else { Release {} }
+            // Telling the panel brings it to the front, so only do it for news.
+            if app.release.version != shown { update(mut app) }
+        }
+        .Update { version, setup } => {
+            if setup.len() == 0 { finish(mut app, "Could not download the update. Try again later."); return }
+            install(mut app, version, setup)
         }
     }
 }

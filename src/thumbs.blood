@@ -25,6 +25,20 @@ fn save_thumb(folder: str, day: str, kind: Copy, data: [u8]) needs { std.sys.Fs 
     std.sys.Fs.write_atomic(path, data) catch { std.sys.IoError { .. } => return }
 }
 
+fn month_path(folder: str, month: str) -> str { album_path(folder, "$month.json") }
+
+// A finished month's list, saved the first time it was opened.
+fn load_month(folder: str, month: str) -> Vec<Photo> needs { std.sys.Fs } {
+    let photos = std.json.decode<Vec<Photo>>(std.sys.Fs.read_text(month_path(folder, month)) ?? "") ?? Vec.new()
+    if month_done(month, photos) { photos } else { Vec.new() }
+}
+
+fn save_month(folder: str, month: str, photos: Vec<Photo>) needs { std.sys.Fs } {
+    if !month_done(month, photos) { return }
+    std.sys.Fs.make_dir_all(folder) catch { std.sys.IoError { .. } => return }
+    std.sys.Fs.write_atomic(month_path(folder, month), std.json.encode(photos)) catch { std.sys.IoError { .. } => return }
+}
+
 // Remove copies of photos that have left the list.
 fn drop_thumbs(folder: str, before: Vec<Photo>, lib: Library) needs { std.sys.Fs } {
     for photo in before {
@@ -34,6 +48,43 @@ fn drop_thumbs(folder: str, before: Vec<Photo>, lib: Library) needs { std.sys.Fs
             if path == "" { continue }
             std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => continue }
         }
+    }
+}
+
+// Panel-sized copies are only worth keeping for the listed photos. Older ones
+// that were opened from the backlog go at the next cleanup.
+fn sweep_thumbs(folder: str, lib: Library) needs { std.sys.Fs } {
+    for entry in std.sys.Fs.list(folder) ?? Vec.new() {
+        for end in ["-large.jpg", "-archive.jpg"] {
+            let day = entry.name.strip_suffix(end) ?? ""
+            if !valid_date(day) || photo_index(lib, day) < lib.Photos.len() { continue }
+            std.sys.Fs.remove(album_path(folder, entry.name)) catch { std.sys.IoError { .. } => continue }
+        }
+    }
+}
+
+test "a finished month is saved, and old panel-sized copies are swept" {
+    provide { std.sys.MemFs } {
+        let photos = parse_month(r#"[{"date":"2012-03-30","title":"A"},{"date":"2012-03-31","title":"B"}]"#)?
+        save_month("thumbs", "2012-03", photos)
+        assert load_month("thumbs", "2012-03").len() == 2
+        assert load_month("thumbs", "2012-04").len() == 0
+        save_month("thumbs", "2012-05", parse_month(r#"[{"date":"2012-05-30"}]"#)?)
+        assert load_month("thumbs", "2012-05").len() == 0
+        let jpg = Vec.filled<u8>(600, 255)
+        jpg[1] = 216
+        jpg[599] = 217
+        for day in ["2012-03-30", "2012-03-31"] {
+            save_thumb("thumbs", day, .Small, jpg)
+            save_thumb("thumbs", day, .Large, jpg)
+        }
+        let lib = Library { Folder: "album" }
+        let listed = parse_feed(r#"[{"date":"2012-03-31"}]"#, true)?
+        assert accept(mut lib, move listed)
+        sweep_thumbs("thumbs", lib)
+        assert load_thumb("thumbs", "2012-03-30", .Small).len() == 600
+        assert load_thumb("thumbs", "2012-03-30", .Large).len() == 0
+        assert load_thumb("thumbs", "2012-03-31", .Large).len() == 600
     }
 }
 

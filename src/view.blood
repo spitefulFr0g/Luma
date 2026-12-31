@@ -90,6 +90,7 @@ fn draw_panel(_w: Win, p: Panel, mut v: ui.View<Act>) {
             .Main => draw_main(p, i, mut v)
             .Full => draw_full(p, i, mut v)
             .Settings => draw_settings(p, i, mut v)
+            .Backlog => draw_backlog(p, mut v)
         }
         v.key(.Escape, CLEAR, .Back)
     }
@@ -97,11 +98,11 @@ fn draw_panel(_w: Win, p: Panel, mut v: ui.View<Act>) {
 
 fn draw_main(p: Panel, i: u64, mut v: ui.View<Act>) {
     let s = p.tray
-    let at_photo = photo_at(s.photos, p.selected)
-    let found = at_photo < s.photos.len()
+    let found = i < p.shots.len()
+    let photo = if found { p.shots[i].photo.clone() } else { Photo { Date: "", Title: "", Location: "", Credit: "" } }
     let on = found && s.current == p.selected
-    let many = s.photos.len() > 1
-    let archive = found && (s.photos[at_photo].BingId is .None || p.shots[i].archive || (on && s.archive))
+    let many = s.photos.len() > 1 || (i >= s.photos.len() && p.backlog.len() > 1)
+    let archive = found && (photo.BingId is .None || p.shots[i].archive || (on && s.archive))
     // The header moves the window.
     at(mut v, "drag", 0.0, 0.0, PANEL_W, 83.0, { mut v =>
         v.rect("area", ui.Box { h: .Fill })
@@ -110,6 +111,12 @@ fn draw_main(p: Panel, i: u64, mut v: ui.View<Act>) {
     })
     at(mut v, "logo", 21.0, 22.0, 39.0, 39.0, { mut v => if !p.logo.is_none() { v.image("mark", ui.Size { w: 39.0, h: 39.0 }, p.logo) } })
     at(mut v, "brand", 67.0, 24.0, 120.0, 36.0, { mut v => let st = ink(mut v, 25.0, ui.FACE_SEMIBOLD, 1.0, -0.8); v.text("name", "Luma", st) })
+    if s.update != "" {
+        v.row("update", ui.Box { justify: .End, pad: ui.Insets { left: 160.0, top: 26.0, right: PANEL_W - 379.0 } }) { mut v =>
+            pill(mut v, "b", if s.updating { "Updating…" } else { "Update to ${s.update}" }, true, !s.busy, .Update)
+        }
+    }
+    at(mut v, "backlog", 388.0, 23.0, 37.0, 37.0, { mut v => round(mut v, "b", "All wallpapers", 37.0, .Calendar, true, .Show { layer: .Backlog }) })
     at(mut v, "refresh", 434.0, 23.0, 37.0, 37.0, { mut v => round(mut v, "b", "Refresh wallpapers", 37.0, .Refresh, !s.busy, .Refresh) })
     at(mut v, "gear", 480.0, 23.0, 37.0, 37.0, { mut v => round(mut v, "b", "Settings", 37.0, .Gear, true, .Show { layer: .Settings }) })
     at(mut v, "close", 526.0, 23.0, 37.0, 37.0, { mut v => round(mut v, "b", "Hide in tray", 37.0, .Close, true, .Close) })
@@ -122,20 +129,20 @@ fn draw_main(p: Panel, i: u64, mut v: ui.View<Act>) {
     v.col("info", ui.Box { h: .Fixed { pt: 372.0 }, justify: .End, pad: ui.Insets { left: 25.0, right: 25.0 } }) { mut v =>
         let small = ink(mut v, 11.0, ui.FACE_SEMIBOLD, 1.0, 1.5)
         v.text("date", if found { date_line(p, archive) } else { "BING DAILY WALLPAPER" }, small)
-        let title = if found { photo_title(s.photos[at_photo]) } else if s.error != "" { "No wallpaper available" } else { "Finding your wallpaper…" }
-        let big = v.style(ui.Style { font: font(if title.len() > 32 { 27.0 } else { 33.0 }, ui.FACE_SEMIBOLD, -0.9),
+        let title = if found { photo_title(photo) } else if s.error != "" { "No wallpaper available" } else { "Finding your wallpaper…" }
+        let big = v.style(ui.Style { font: font(if title.len() > 90 { 19.0 } else if title.len() > 32 { 27.0 } else { 33.0 }, ui.FACE_SEMIBOLD, -0.9),
             color: .Some(white(1.0)), pad: ui.Insets { top: 7.0, bottom: 7.0 } })
         v.text_box("title", title, .Fill, .Hug, big)
-        if found && s.photos[at_photo].Location != "" {
+        if photo.Location != "" {
             v.row("place", ui.Box { gap: 5.0, align: .Center, max_w: 480.0 }) { mut v =>
                 v.stack("pin", fixed(15.0, 15.0)) { mut v => draw_icon(mut v, .Place, 15.0, white(1.0)) }
                 let st = ink(mut v, 14.0, ui.FACE_REGULAR, 1.0)
-                v.text_box("where", s.photos[at_photo].Location, .Fill, .Hug, st)
+                v.text_box("where", photo.Location, .Fill, .Hug, st)
             }
         }
-        if found && s.photos[at_photo].Credit != "" {
+        if photo.Credit != "" {
             let st = v.style(ui.Style { font: font(12.0, ui.FACE_REGULAR), color: .Some(white(0.83)), pad: ui.Insets { left: 1.0, top: 4.0 } })
-            v.text_box("credit", s.photos[at_photo].Credit, .Fixed { pt: 480.0 }, .Hug, st)
+            v.text_box("credit", photo.Credit, .Fixed { pt: 480.0 }, .Hug, st)
         }
     }
     if i < p.shots.len() && !p.shots[i].wide.is_none() {
@@ -153,35 +160,107 @@ fn draw_main(p: Panel, i: u64, mut v: ui.View<Act>) {
     }
 }
 
+fn draw_tile(p: Panel, shot: Shot, x: f32, y: f32, mut v: ui.View<Act>) {
+    let day = shot.photo.Date
+    let have = saved_path(p, day) != ""
+    if day == p.selected {
+        let ring = v.style(ui.Style { radius: 15.0, border_w: 2.0, border: .Some(white(1.0)) })
+        at(mut v, "ring$day", x - 4.0, y - 4.0, TILE_W + 8.0, TILE_H + 8.0, { mut v => v.rect("r", ui.Box { h: .Fill, style: ring }) })
+    }
+    at(mut v, "tile$day", x, y, TILE_W, TILE_H, { mut v =>
+        let tile = v.style(ui.Style { radius: 12.0, border_w: 1.0, border: .Some(white(0.25)), hover_border: .Some(white(0.8)), bg: .Some(white(0.11)), clip_children: true })
+        v.stack("photo", ui.Box { h: .Fill, style: tile }) { mut v =>
+            if !shot.tile.is_none() { v.image("image", ui.Size { w: TILE_W, h: TILE_H }, shot.tile) }
+            if have && day != p.tray.current {
+                let dot = v.style(ui.Style { corners: .Capsule, bg: .Some(ui.Color.srgb(83, 219, 184, 1.0)) })
+                at(mut v, "saved", 37.0, 31.0, 15.0, 15.0, { mut v =>
+                    v.rect("dot", ui.Box { h: .Fill, style: dot })
+                    at(mut v, "arrow", 2.0, 2.0, 11.0, 11.0, { mut v => draw_icon(mut v, .Saved, 11.0, ui.Color.srgb(18, 43, 56, 1.0)) })
+                })
+            }
+            if day == p.tray.current {
+                let dot = v.style(ui.Style { corners: .Capsule, bg: .Some(white(1.0)) })
+                at(mut v, "current", 37.0, 31.0, 15.0, 15.0, { mut v =>
+                    v.rect("dot", ui.Box { h: .Fill, style: dot })
+                    at(mut v, "check", 2.0, 2.0, 11.0, 11.0, { mut v => draw_icon(mut v, .Check, 11.0, ui.Color.srgb(18, 43, 56, 1.0)) })
+                })
+            }
+        }
+        v.on_click(.Select { day: day.clone() })
+        v.describe_click_label("$day • ${photo_title(shot.photo)}${if have { " • Downloaded" } else { "" }}")
+    })
+}
+
+const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+priv fn chip(mut v: ui.View<Act>, label: str, on: bool, enabled: bool, move act: Act) {
+    let st = v.style(ui.Style { corners: .Capsule, bg: .Some(white(if on { 0.95 } else { 0.0 })),
+        hover_bg: .Some(white(if on { 1.0 } else if enabled { 0.18 } else { 0.0 })) })
+    v.row("b", ui.Box { h: .Fill, style: st, align: .Center, justify: .Center }) { mut v =>
+        let t = v.style(ui.Style { font: font(12.5, ui.FACE_MEDIUM),
+            color: .Some(if on { ui.Color.srgb(23, 38, 48, 1.0) } else { white(if enabled { 1.0 } else { 0.35 }) }) })
+        v.text("t", label, t)
+    }
+    if enabled { v.on_click(move act) }
+    v.describe_radio(on)
+}
+
+// Every photo in the archive, one month at a time.
+fn draw_backlog(p: Panel, mut v: ui.View<Act>) {
+    let veil = v.style(ui.Style { bg: .Some(night(0.62)) })
+    v.rect("veil", ui.Box { h: .Fill, style: veil })
+    let sheet = v.style(ui.Style { radius: 29.0, border_w: 1.0, border: .Some(white(0.28)), bg: .Some(ui.Color.srgb(33, 48, 69, 0.72)) })
+    at(mut v, "sheet", 17.0, 17.0, PANEL_W - 34.0, PANEL_H - 34.0, { mut v =>
+        v.rect("card", ui.Box { h: .Fill, style: sheet })
+        at(mut v, "title", 24.0, 20.0, 300.0, 36.0, { mut v => let st = ink(mut v, 25.0, ui.FACE_SEMIBOLD, 1.0, -0.6); v.text("t", "All wallpapers", st) })
+        at(mut v, "done", 491.0, 20.0, 35.0, 35.0, { mut v => round(mut v, "b", "Back to wallpapers", 35.0, .Close, true, .Back) })
+        let parts = p.month.split("-")
+        let year = std.num.parse_u64(parts[0]) ?? FIRST_YEAR
+        let month = if parts.len() == 2 { std.num.parse_u64(parts[1]) ?? 1 } else { 1 }
+        let last = std.num.max(this_year(p), FIRST_YEAR)
+        // Years share two rows, however many there are.
+        let across = (last - FIRST_YEAR + 2) / 2
+        let w = 502.0 / across.to_f32()
+        for y in FIRST_YEAR..last + 1 {
+            let i = y - FIRST_YEAR
+            let latest = if y == last { std.num.min(month, this_month(p)) } else { month }
+            at(mut v, "year$y", 24.0 + (i % across).to_f32() * w, 69.0 + (i / across).to_f32() * 28.0, w, 25.0, { mut v => chip(mut v, "$y", y == year, true, .Month { month: month_name(y, latest) }) })
+        }
+        rule_at(mut v, 131.0)
+        for m in 1..13u64 {
+            let open = year < last || m <= this_month(p)
+            at(mut v, "month$m", 24.0 + (m - 1).to_f32() * 41.83, 138.0, 41.83, 25.0, { mut v => chip(mut v, MONTHS[m - 1], m == month, open, .Month { month: month_name(year, m) }) })
+        }
+        for i in 0..p.backlog.len() {
+            let at_shot = shot_index(p, p.backlog[i].Date)
+            if at_shot == p.shots.len() { continue }
+            let x = 27.0 + (i % 8).to_f32() * 62.7
+            let y = 182.0 + (i / 8).to_f32() * 74.0
+            draw_tile(p, p.shots[at_shot], x, y, mut v)
+            let day = p.backlog[i].Date.split("-")
+            v.col("day$i", ui.Box { w: .Fixed { pt: x + TILE_W }, align: .Center, pad: ui.Insets { left: x, top: y + TILE_H + 4.0 } }) { mut v =>
+                let st = ink(mut v, 11.0, ui.FACE_MEDIUM, 0.85)
+                v.text("n", "${std.num.parse_u64(day[2]) ?? 0}", st)
+            }
+        }
+        let note = if p.loading { "Loading…" } else if p.missing { "Could not load this month. Choose it again to retry." }
+            else if p.backlog.len() == 0 { "No photos for this month yet." } else {
+                let have: u64 = 0
+                for photo in p.backlog { if saved_path(p, photo.Date) != "" { have = have + 1 } }
+                "$have of ${p.backlog.len()} downloaded   /   Bing Wallpaper Archive on GitHub"
+            }
+        at(mut v, "note", 24.0, 484.0, 502.0, 20.0, { mut v => let st = ink(mut v, 12.0, ui.FACE_REGULAR, 0.78); v.text("t", note, st) })
+    })
+}
+
+priv fn rule_at(mut v: ui.View<Act>, y: f32) { at(mut v, "rule", 24.0, y, 502.0, 1.0, { mut v => rule(mut v, "line") }) }
+
 fn draw_dock(p: Panel, found: bool, on: bool, mut v: ui.View<Act>) {
     let s = p.tray
     let st = v.style(ui.Style { radius: 29.0, border_w: 1.0, border: .Some(white(0.28)), bg: .Some(night(0.26)) })
     at(mut v, "dock", 15.0, 393.0, 554.0, 142.0, { mut v =>
         v.rect("glass", ui.Box { h: .Fill, style: st })
-        for i in 0..p.shots.len() {
-            let x = 18.0 + i.to_f32() * 66.0
-            let shot = p.shots[i]
-            let chosen = shot.day == p.selected
-            if chosen {
-                let ring = v.style(ui.Style { radius: 15.0, border_w: 2.0, border: .Some(white(1.0)) })
-                at(mut v, "ring$i", x - 4.0, 13.0, TILE_W + 8.0, TILE_H + 8.0, { mut v => v.rect("r", ui.Box { h: .Fill, style: ring }) })
-            }
-            at(mut v, "tile$i", x, 17.0, TILE_W, TILE_H, { mut v =>
-                let tile = v.style(ui.Style { radius: 12.0, border_w: 1.0, border: .Some(white(0.25)), hover_border: .Some(white(0.8)), bg: .Some(white(0.11)), clip_children: true })
-                v.stack("photo", ui.Box { h: .Fill, style: tile }) { mut v =>
-                    if !shot.tile.is_none() { v.image("image", ui.Size { w: TILE_W, h: TILE_H }, shot.tile) }
-                    if shot.day == s.current {
-                        let dot = v.style(ui.Style { corners: .Capsule, bg: .Some(white(1.0)) })
-                        at(mut v, "current", 37.0, 31.0, 15.0, 15.0, { mut v =>
-                            v.rect("dot", ui.Box { h: .Fill, style: dot })
-                            at(mut v, "check", 2.0, 2.0, 11.0, 11.0, { mut v => draw_icon(mut v, .Check, 11.0, ui.Color.srgb(18, 43, 56, 1.0)) })
-                        })
-                    }
-                }
-                v.on_click(.Select { at: i })
-                v.describe_click_label("${shot.day} • ${photo_title(s.photos[i])}")
-            })
-        }
+        for i in 0..s.photos.len() { draw_tile(p, p.shots[i], 18.0 + i.to_f32() * 66.0, 17.0, mut v) }
         at(mut v, "daily", 18.0, 94.0, 39.0, 23.0, { mut v => toggle(mut v, "t", "Daily wallpaper", s.daily, !s.busy, .Daily) })
         at(mut v, "label", 68.0, 96.0, 200.0, 22.0, { mut v => let t = ink(mut v, 14.0, ui.FACE_MEDIUM, 1.0); v.text("t", "Daily wallpaper", t) })
         let ready = found && !on && !s.busy

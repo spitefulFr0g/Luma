@@ -15,11 +15,14 @@ fn split_url(url: str) -> Option<(str, str)> {
     .Some((host, if slash == rest.len() { "/" } else { rest[slash..].clone() }))
 }
 
-fn get(url: str, limit: u64, timeout: i32) -> Reply needs { Net } {
+fn new_session() -> u64 needs { Net } { Net.session(wide("Luma/$VERSION"), 4, 0, 0, 0) }
+
+// Requests that share a session also share its open connections.
+fn get(url: str, limit: u64, timeout: i32, shared: u64 = 0) -> Reply needs { Net } {
     let .Some((host, path)) = split_url(url) else { return Reply {} }
-    let session = Net.session(wide("Luma/0.2.0"), 4, 0, 0, 0)
+    let session = if shared != 0 { shared } else { new_session() }
     if session == 0 { return Reply {} }
-    defer { let _ = Net.close(session) }
+    defer { if shared == 0 { let _ = Net.close(session) } }
     let _ = Net.timeouts(session, timeout, timeout, timeout, timeout)
     let connection = Net.connect(session, wide(host), 443, 0)
     if connection == 0 { return Reply {} }
@@ -56,16 +59,16 @@ fn fetch_feed(newest: str) -> Vec<Photo> needs { Net } {
 struct Fetched { data: Vec<u8> = Vec.new(), archive: bool = false }
 
 // Try the wanted size, then a smaller one if it is missing, then the archive.
-fn fetch_photo(photo: Photo, size: Size) -> Fetched needs { Net } {
+fn fetch_photo(photo: Photo, size: Size, shared: u64 = 0) -> Fetched needs { Net } {
     if photo.BingId is .Some(_) {
-        let reply = get(image_url(photo, size), 25165824, 10000)
+        let reply = get(image_url(photo, size), 25165824, 10000, shared)
         if usable(reply.body) { return Fetched { data: move reply.body } }
         if size == .Full && reply.status == 404 {
-            let smaller = get(image_url(photo, .Screen), 25165824, 10000)
+            let smaller = get(image_url(photo, .Screen), 25165824, 10000, shared)
             if usable(smaller.body) { return Fetched { data: move smaller.body } }
         }
     }
-    let backup = get(image_url(photo, .Archive), 25165824, 25000)
+    let backup = get(image_url(photo, .Archive), 25165824, 25000, shared)
     if usable(backup.body) { return Fetched { data: move backup.body, archive: true } }
     Fetched {}
 }
