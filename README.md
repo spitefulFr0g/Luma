@@ -60,6 +60,6 @@ dotnet run --project Tests -c Release -- --live
 dotnet publish Desktop/Luma.csproj -c Release -r win-x64 --self-contained true -o publish
 ```
 
-The optional live tests contact Bing and the archive, including a run with Bing deliberately blocked. Core tests and cross-compilation work on Linux. The tray app requires Windows. The release was cross-built on Linux. Native Windows behavior still needs confirmation on a Windows desktop.
+The optional live tests contact Bing and the archive, including a run with Bing deliberately blocked. Core tests and cross-compilation work on Linux. The tray app requires Windows. The release was [built on Windows](https://github.com/spitefulFr0g/Luma/actions/runs/53004520330). A [Windows smoke test](https://github.com/spitefulFr0g/Luma/actions/runs/53004720341) checks startup, the downloaded file and the active wallpaper path recorded by Windows. The native tray menu and sign-in experience still need hands-on testing.
 
 The icon is a still render of the [Three.js scene](artwork/index.html). Run `npm ci` in `artwork`, serve that directory with a static HTTP server and capture its transparent canvas. Append `?tray` to render the simplified face for small icon sizes. Three.js is only used to produce the artwork.
